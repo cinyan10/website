@@ -7,6 +7,7 @@ import type {
 import {
   createPiece,
   createPlay,
+  deletePlay,
   listAdminPieces,
   listAdminPlays,
   listPublicPiecesAndProgress,
@@ -207,6 +208,10 @@ async function handleApi(request: Request, env: Env) {
     if (request.method === "PUT") {
       const body = await readJson<PlayInput>(request)
       return json(await updatePlay(env, Number(playMatch[1]), body))
+    }
+
+    if (request.method === "DELETE") {
+      return json(await deletePlay(env, Number(playMatch[1])))
     }
 
     return methodNotAllowed()

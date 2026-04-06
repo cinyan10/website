@@ -218,6 +218,7 @@ function ProgressBars({ progress }: { progress: TierProgress[] }) {
 function HomeEditModal({
   editor,
   pieces,
+  plays,
   busy,
   parseBusy,
   parseWarnings,
@@ -226,10 +227,12 @@ function HomeEditModal({
   onPieceChange,
   onPlayChange,
   onAutoParsePlay,
+  onDeletePlay,
   onSubmit,
 }: {
   editor: HomeEditor | null
   pieces: PieceRecord[]
+  plays: PlayRecord[]
   busy: boolean
   parseBusy: boolean
   parseWarnings: string[]
@@ -238,11 +241,17 @@ function HomeEditModal({
   onPieceChange: (updater: (current: PieceInput) => PieceInput) => void
   onPlayChange: (updater: (current: PlayInput) => PlayInput) => void
   onAutoParsePlay: (url: string) => Promise<void>
+  onDeletePlay: () => Promise<void>
   onSubmit: (event: React.FormEvent<HTMLFormElement>) => Promise<void>
 }) {
   if (!editor) {
     return null
   }
+
+  const duplicatePiecePlay =
+    editor.kind === "play" && editor.mode === "create" && editor.form.pieceId > 0
+      ? plays.find((play) => play.pieceId === editor.form.pieceId) ?? null
+      : null
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-[rgba(24,18,12,0.38)] px-6 py-10">
@@ -425,6 +434,14 @@ function HomeEditModal({
                 </div>
               ) : null}
 
+              {duplicatePiecePlay ? (
+                <div className="rounded-[1.25rem] border border-amber-300/60 bg-amber-50/80 p-4 text-sm text-amber-900">
+                  This piece already has a saved play from{" "}
+                  {formatDate(duplicatePiecePlay.finishedAt)}. You can still add another
+                  play, but it will not increase completions again.
+                </div>
+              ) : null}
+
               <div className="grid gap-4 md:grid-cols-2">
                 <FormField label="Selected piece">
                   <NativeSelect
@@ -476,6 +493,17 @@ function HomeEditModal({
                 <Button type="button" variant="outline" onClick={onClose}>
                   Cancel
                 </Button>
+                {editor.mode === "edit" ? (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    disabled={busy}
+                    className="border-[#E84C3D]/40 text-[#b4372b] hover:bg-[#E84C3D]/10 hover:text-[#8f2b22]"
+                    onClick={() => void onDeletePlay()}
+                  >
+                    {busy ? "Deleting..." : "Delete play"}
+                  </Button>
+                ) : null}
               </div>
             </form>
           )}
@@ -491,6 +519,7 @@ function PublicHome() {
   const [piecesData, setPiecesData] = useState<PublicPiecesResponse | null>(null)
   const [playsData, setPlaysData] = useState<PublicPlaysResponse | null>(null)
   const [adminPieces, setAdminPieces] = useState<PieceRecord[]>([])
+  const [adminPlays, setAdminPlays] = useState<PlayRecord[]>([])
   const [homeEditor, setHomeEditor] = useState<HomeEditor | null>(null)
   const [editorBusy, setEditorBusy] = useState(false)
   const [parseBusy, setParseBusy] = useState(false)
@@ -555,11 +584,18 @@ function PublicHome() {
   useEffect(() => {
     if (!session?.isAdmin) {
       setAdminPieces([])
+      setAdminPlays([])
       return
     }
 
-    void apiRequest<AdminPiecesResponse>("/api/admin/pieces")
-      .then((result) => setAdminPieces(result.pieces))
+    void Promise.all([
+      apiRequest<AdminPiecesResponse>("/api/admin/pieces"),
+      apiRequest<AdminPlaysResponse>("/api/admin/plays"),
+    ])
+      .then(([piecesResult, playsResult]) => {
+        setAdminPieces(piecesResult.pieces)
+        setAdminPlays(playsResult.plays)
+      })
       .catch(() => undefined)
   }, [session?.isAdmin])
 
@@ -647,14 +683,41 @@ function PublicHome() {
       } else {
         const endpoint =
           homeEditor.mode === "create" ? "/api/admin/plays" : `/api/admin/plays/${homeEditor.id}`
-        await apiRequest<AdminPlaysResponse>(endpoint, {
+        const response = await apiRequest<AdminPlaysResponse>(endpoint, {
           method: homeEditor.mode === "create" ? "POST" : "PUT",
           body: JSON.stringify(homeEditor.form),
         })
+        setAdminPlays(response.plays)
       }
 
       await refreshPublicHomeData()
       setHomeEditor(null)
+    } catch (error) {
+      setEditorError((error as Error).message)
+    } finally {
+      setEditorBusy(false)
+    }
+  }
+
+  async function handleDeleteHomePlay() {
+    if (homeEditor?.kind !== "play" || homeEditor.mode !== "edit" || homeEditor.id === null) {
+      return
+    }
+
+    setEditorBusy(true)
+    setEditorError(null)
+
+    try {
+      const response = await apiRequest<AdminPlaysResponse>(
+        `/api/admin/plays/${homeEditor.id}`,
+        {
+          method: "DELETE",
+        },
+      )
+      setAdminPlays(response.plays)
+      await refreshPublicHomeData()
+      setHomeEditor(null)
+      setParseWarnings([])
     } catch (error) {
       setEditorError((error as Error).message)
     } finally {
@@ -1023,6 +1086,7 @@ function PublicHome() {
         <HomeEditModal
           editor={homeEditor}
           pieces={adminPieces}
+          plays={adminPlays}
           busy={editorBusy}
           parseBusy={parseBusy}
           parseWarnings={parseWarnings}
@@ -1055,6 +1119,7 @@ function PublicHome() {
             )
           }
           onAutoParsePlay={handleAutoParseHomePlay}
+          onDeletePlay={handleDeleteHomePlay}
           onSubmit={handleHomeEditorSubmit}
         />
       </div>
@@ -1282,6 +1347,15 @@ function PlayManager({
   setParseUrl: Dispatch<SetStateAction<string>>
   setPlayForm: Dispatch<SetStateAction<PlayInput>>
 }) {
+  const duplicatePiecePlay =
+    playForm.pieceId > 0
+      ? plays.find(
+          (play) =>
+            play.pieceId === playForm.pieceId &&
+            (playEditId === null || play.id !== playEditId),
+        ) ?? null
+      : null
+
   return (
     <div className="grid gap-6">
       <Card>
@@ -1358,6 +1432,14 @@ function PlayManager({
                 />
               </FormField>
             </div>
+
+            {duplicatePiecePlay ? (
+              <div className="rounded-[1.25rem] border border-amber-300/60 bg-amber-50/80 p-4 text-sm text-amber-900">
+                This piece already has a saved play from{" "}
+                {formatDate(duplicatePiecePlay.finishedAt)}. You can still add another
+                play, but it will not increase completions again.
+              </div>
+            ) : null}
 
             <FormField label="Video URL">
               <Input

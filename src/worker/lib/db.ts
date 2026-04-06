@@ -289,10 +289,45 @@ async function ensurePieceExists(env: Env, pieceId: number) {
   }
 }
 
+async function ensurePlayExists(env: Env, id: number) {
+  const result = await env.DB.prepare(
+    `SELECT id FROM plays WHERE id = ? LIMIT 1`,
+  )
+    .bind(id)
+    .first<{ id: number }>()
+
+  if (!result) {
+    throw new Error("Selected play does not exist")
+  }
+}
+
+async function ensureUniqueBilibiliUrl(
+  env: Env,
+  bilibiliUrl: string,
+  excludeId?: number,
+) {
+  const existing = await env.DB.prepare(
+    `
+      SELECT id
+      FROM plays
+      WHERE bilibili_url = ?
+        AND (? IS NULL OR id != ?)
+      LIMIT 1
+    `,
+  )
+    .bind(bilibiliUrl, excludeId ?? null, excludeId ?? null)
+    .first<{ id: number }>()
+
+  if (existing) {
+    throw new Error("This Bilibili link has already been added")
+  }
+}
+
 export async function createPlay(env: Env, input: PlayInput) {
   ensurePlayInput(input)
   await ensurePieceExists(env, input.pieceId)
   const bilibiliUrl = normalizeBilibiliUrl(input.bilibiliUrl)
+  await ensureUniqueBilibiliUrl(env, bilibiliUrl)
 
   await env.DB.prepare(
     `
@@ -326,8 +361,10 @@ export async function createPlay(env: Env, input: PlayInput) {
 
 export async function updatePlay(env: Env, id: number, input: PlayInput) {
   ensurePlayInput(input)
+  await ensurePlayExists(env, id)
   await ensurePieceExists(env, input.pieceId)
   const bilibiliUrl = normalizeBilibiliUrl(input.bilibiliUrl)
+  await ensureUniqueBilibiliUrl(env, bilibiliUrl, id)
 
   await env.DB.prepare(
     `
@@ -349,6 +386,14 @@ export async function updatePlay(env: Env, id: number, input: PlayInput) {
       id,
     )
     .run()
+
+  return listAdminPlays(env)
+}
+
+export async function deletePlay(env: Env, id: number) {
+  await ensurePlayExists(env, id)
+
+  await env.DB.prepare(`DELETE FROM plays WHERE id = ?`).bind(id).run()
 
   return listAdminPlays(env)
 }
