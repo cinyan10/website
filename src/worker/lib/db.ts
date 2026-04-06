@@ -5,10 +5,9 @@ import type {
   PlayInput,
   PlayRecord,
   PublicPiece,
-  PublicPlay,
   TierProgress,
 } from "../../shared/api"
-import { normalizePieceText, slugify } from "../../shared/pieces"
+import { normalizeBilibiliUrl, slugify } from "../../shared/pieces"
 import { parseBilibiliLink } from "./bilibili"
 
 type Env = {
@@ -21,7 +20,7 @@ type PieceRow = {
   composer: string
   tier: number
   slug: string
-  notes: string | null
+  reference_url: string | null
   is_active: number
   created_at: string
   updated_at: string
@@ -34,13 +33,8 @@ type PlayRow = {
   composer: string
   tier: number
   bilibili_url: string
-  raw_title: string
-  parsed_tier: number | null
-  parsed_piece_title: string | null
-  parsed_composer: string | null
   published_at: string | null
   finished_at: string
-  notes: string | null
   created_at: string
   updated_at: string
 }
@@ -52,7 +46,7 @@ function mapPieceRow(row: PieceRow): PieceRecord {
     composer: row.composer,
     tier: row.tier,
     slug: row.slug,
-    notes: row.notes,
+    referenceUrl: row.reference_url,
     isActive: Boolean(row.is_active),
     isCompleted: false,
     createdAt: row.created_at,
@@ -60,7 +54,7 @@ function mapPieceRow(row: PieceRow): PieceRecord {
   }
 }
 
-function mapPublicPlayRow(row: PlayRow): PlayRecord {
+function mapPlayRow(row: PlayRow): PlayRecord {
   return {
     id: row.id,
     pieceId: row.piece_id,
@@ -68,13 +62,8 @@ function mapPublicPlayRow(row: PlayRow): PlayRecord {
     composer: row.composer,
     tier: row.tier,
     bilibiliUrl: row.bilibili_url,
-    rawTitle: row.raw_title,
-    parsedTier: row.parsed_tier,
-    parsedPieceTitle: row.parsed_piece_title,
-    parsedComposer: row.parsed_composer,
     publishedAt: row.published_at,
     finishedAt: row.finished_at,
-    notes: row.notes,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   }
@@ -93,7 +82,7 @@ function ensurePieceInput(input: PieceInput) {
 }
 
 function ensurePlayInput(input: PlayInput) {
-  if (!Number.isInteger(input.pieceId)) {
+  if (!Number.isInteger(input.pieceId) || input.pieceId <= 0) {
     throw new Error("An existing piece must be selected")
   }
   if (!input.bilibiliUrl.trim()) {
@@ -102,6 +91,14 @@ function ensurePlayInput(input: PlayInput) {
   if (!input.finishedAt.trim()) {
     throw new Error("Finished date is required")
   }
+}
+
+async function loadPieceLookup(env: Env) {
+  const result = await env.DB.prepare(
+    `SELECT id, title, composer FROM pieces ORDER BY title COLLATE NOCASE ASC`,
+  ).all<{ id: number; title: string; composer: string }>()
+
+  return result.results ?? []
 }
 
 export async function listPublicPiecesAndProgress(env: Env): Promise<{
@@ -116,7 +113,7 @@ export async function listPublicPiecesAndProgress(env: Env): Promise<{
         p.composer,
         p.tier,
         p.slug,
-        p.notes,
+        p.reference_url,
         p.is_active,
         EXISTS(SELECT 1 FROM plays pl WHERE pl.piece_id = p.id) AS is_completed
       FROM pieces p
@@ -147,7 +144,7 @@ export async function listPublicPiecesAndProgress(env: Env): Promise<{
         composer: row.composer,
         tier: row.tier,
         slug: row.slug,
-        notes: row.notes,
+        referenceUrl: row.reference_url,
         isActive: Boolean(row.is_active),
         isCompleted: Boolean(row.is_completed),
       })) ?? [],
@@ -170,13 +167,8 @@ export async function listPublicPlays(env: Env) {
         p.composer,
         p.tier,
         pl.bilibili_url,
-        pl.raw_title,
-        pl.parsed_tier,
-        pl.parsed_piece_title,
-        pl.parsed_composer,
         pl.published_at,
         pl.finished_at,
-        pl.notes,
         pl.created_at,
         pl.updated_at
       FROM plays pl
@@ -187,14 +179,14 @@ export async function listPublicPlays(env: Env) {
   ).all<PlayRow>()
 
   return {
-    plays: result.results?.map(mapPublicPlayRow) ?? [],
+    plays: result.results?.map(mapPlayRow) ?? [],
   }
 }
 
 export async function listAdminPieces(env: Env) {
   const result = await env.DB.prepare(
     `
-      SELECT id, title, composer, tier, slug, notes, is_active, created_at, updated_at
+      SELECT id, title, composer, tier, slug, reference_url, is_active, created_at, updated_at
       FROM pieces
       ORDER BY tier ASC, title COLLATE NOCASE ASC
     `,
@@ -211,7 +203,7 @@ export async function createPiece(env: Env, input: PieceInput) {
 
   await env.DB.prepare(
     `
-      INSERT INTO pieces (title, composer, tier, slug, notes, is_active)
+      INSERT INTO pieces (title, composer, tier, slug, reference_url, is_active)
       VALUES (?, ?, ?, ?, ?, ?)
     `,
   )
@@ -220,7 +212,7 @@ export async function createPiece(env: Env, input: PieceInput) {
       input.composer.trim(),
       input.tier,
       slug,
-      input.notes?.trim() || null,
+      input.referenceUrl?.trim() || null,
       input.isActive ? 1 : 0,
     )
     .run()
@@ -240,7 +232,7 @@ export async function updatePiece(env: Env, id: number, input: PieceInput) {
         composer = ?,
         tier = ?,
         slug = ?,
-        notes = ?,
+        reference_url = ?,
         is_active = ?,
         updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
       WHERE id = ?
@@ -251,7 +243,7 @@ export async function updatePiece(env: Env, id: number, input: PieceInput) {
       input.composer.trim(),
       input.tier,
       slug,
-      input.notes?.trim() || null,
+      input.referenceUrl?.trim() || null,
       input.isActive ? 1 : 0,
       id,
     )
@@ -270,13 +262,8 @@ export async function listAdminPlays(env: Env) {
         p.composer,
         p.tier,
         pl.bilibili_url,
-        pl.raw_title,
-        pl.parsed_tier,
-        pl.parsed_piece_title,
-        pl.parsed_composer,
         pl.published_at,
         pl.finished_at,
-        pl.notes,
         pl.created_at,
         pl.updated_at
       FROM plays pl
@@ -286,7 +273,7 @@ export async function listAdminPlays(env: Env) {
   ).all<PlayRow>()
 
   return {
-    plays: result.results?.map(mapPublicPlayRow) ?? [],
+    plays: result.results?.map(mapPlayRow) ?? [],
   }
 }
 
@@ -305,6 +292,7 @@ async function ensurePieceExists(env: Env, pieceId: number) {
 export async function createPlay(env: Env, input: PlayInput) {
   ensurePlayInput(input)
   await ensurePieceExists(env, input.pieceId)
+  const bilibiliUrl = normalizeBilibiliUrl(input.bilibiliUrl)
 
   await env.DB.prepare(
     `
@@ -316,22 +304,20 @@ export async function createPlay(env: Env, input: PlayInput) {
         parsed_piece_title,
         parsed_composer,
         published_at,
-        finished_at,
-        notes
+        finished_at
       )
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
     `,
   )
     .bind(
       input.pieceId,
-      input.bilibiliUrl.trim(),
-      input.rawTitle.trim(),
-      input.parsedTier,
-      input.parsedPieceTitle?.trim() || null,
-      input.parsedComposer?.trim() || null,
+      bilibiliUrl,
+      bilibiliUrl,
+      null,
+      null,
+      null,
       input.publishedAt,
       input.finishedAt,
-      input.notes?.trim() || null,
     )
     .run()
 
@@ -341,6 +327,7 @@ export async function createPlay(env: Env, input: PlayInput) {
 export async function updatePlay(env: Env, id: number, input: PlayInput) {
   ensurePlayInput(input)
   await ensurePieceExists(env, input.pieceId)
+  const bilibiliUrl = normalizeBilibiliUrl(input.bilibiliUrl)
 
   await env.DB.prepare(
     `
@@ -348,27 +335,17 @@ export async function updatePlay(env: Env, id: number, input: PlayInput) {
       SET
         piece_id = ?,
         bilibili_url = ?,
-        raw_title = ?,
-        parsed_tier = ?,
-        parsed_piece_title = ?,
-        parsed_composer = ?,
         published_at = ?,
         finished_at = ?,
-        notes = ?,
         updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
       WHERE id = ?
     `,
   )
     .bind(
       input.pieceId,
-      input.bilibiliUrl.trim(),
-      input.rawTitle.trim(),
-      input.parsedTier,
-      input.parsedPieceTitle?.trim() || null,
-      input.parsedComposer?.trim() || null,
+      bilibiliUrl,
       input.publishedAt,
       input.finishedAt,
-      input.notes?.trim() || null,
       id,
     )
     .run()
@@ -380,28 +357,14 @@ export async function parsePlayFromLink(
   env: Env,
   bilibiliUrl: string,
 ): Promise<ParsePlayResult> {
-  const pieces = await env.DB.prepare(
-    `SELECT id, title, composer FROM pieces ORDER BY title COLLATE NOCASE ASC`,
-  ).all<{ id: number; title: string; composer: string }>()
+  const pieces = await loadPieceLookup(env)
+  const parsed = await parseBilibiliLink(normalizeBilibiliUrl(bilibiliUrl), pieces)
+  const matchedPiece = pieces.find((piece) => piece.id === parsed.matchedPieceId) ?? null
 
-  return parseBilibiliLink(bilibiliUrl, pieces.results ?? [])
-}
-
-export function findPieceByMetadata(
-  pieces: PieceRecord[],
-  pieceTitle: string | null,
-  composer: string | null,
-) {
-  const normalizedTitle = normalizePieceText(pieceTitle)
-  const normalizedComposer = normalizePieceText(composer)
-
-  return (
-    pieces.find((piece) => {
-      return (
-        normalizePieceText(piece.title) === normalizedTitle &&
-        (!normalizedComposer ||
-          normalizePieceText(piece.composer) === normalizedComposer)
-      )
-    }) ?? null
-  )
+  return {
+    matchedPieceId: matchedPiece?.id ?? null,
+    matchedPieceTitle: matchedPiece?.title ?? null,
+    publishedAt: parsed.publishedAt,
+    warnings: parsed.warnings,
+  }
 }

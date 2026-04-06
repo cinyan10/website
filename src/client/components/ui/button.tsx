@@ -9,7 +9,7 @@ const buttonVariants = cva(
     variants: {
       variant: {
         default:
-          "bg-foreground text-background hover:bg-foreground/90",
+          "bg-foreground text-white hover:bg-foreground/90",
         outline:
           "border border-border bg-transparent text-foreground hover:bg-card/60",
         secondary:
@@ -45,4 +45,3 @@ export function Button({
   const Comp = asChild ? Slot : "button"
   return <Comp className={cn(buttonVariants({ variant, size }), className)} {...props} />
 }
-

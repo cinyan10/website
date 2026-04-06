@@ -1,5 +1,9 @@
-import type { PieceInput, PlayInput } from "../shared/api"
-import type { PublicProfile } from "../shared/api"
+import type {
+  AuthSession,
+  PieceInput,
+  PlayInput,
+  PublicProfile,
+} from "../shared/api"
 import {
   createPiece,
   createPlay,
@@ -35,18 +39,8 @@ export type Env = {
   ADMIN_STEAM_ID: string
   ASSETS: Fetcher
   DB: D1Database
+  PUBLIC_ORIGIN?: string
   SESSION_SECRET: string
-}
-
-async function requireAdmin(request: Request, env: Env) {
-  const session = await readSession(request, env.SESSION_SECRET)
-  if (!session) {
-    return unauthorized()
-  }
-  if (session.steamId !== env.ADMIN_STEAM_ID) {
-    return forbidden("This Steam account is not allowed to access admin routes.")
-  }
-  return session
 }
 
 async function readJson<T>(request: Request) {
@@ -55,6 +49,19 @@ async function readJson<T>(request: Request) {
   } catch {
     throw new Error("Expected a JSON request body")
   }
+}
+
+async function requireAdmin(request: Request, env: Env) {
+  const session = await readSession(request, env.SESSION_SECRET)
+  if (!session) {
+    return unauthorized()
+  }
+
+  if (session.steamId !== env.ADMIN_STEAM_ID) {
+    return forbidden("This Steam account is not allowed to access admin routes.")
+  }
+
+  return session
 }
 
 async function getPublicProfile(env: Env): Promise<PublicProfile> {
@@ -68,9 +75,29 @@ async function getPublicProfile(env: Env): Promise<PublicProfile> {
   }
 }
 
+async function getAuthSession(request: Request, env: Env): Promise<AuthSession> {
+  const session = await readSession(request, env.SESSION_SECRET)
+  if (!session) {
+    return {
+      authenticated: false,
+      isAdmin: false,
+      steamId: null,
+      displayName: null,
+      avatarUrl: null,
+    }
+  }
+
+  return {
+    authenticated: true,
+    isAdmin: session.steamId === env.ADMIN_STEAM_ID,
+    steamId: session.steamId,
+    displayName: session.displayName,
+    avatarUrl: session.avatarUrl,
+  }
+}
+
 async function handleApi(request: Request, env: Env) {
-  const url = new URL(request.url)
-  const path = url.pathname
+  const path = new URL(request.url).pathname
 
   if (path === "/api/public/profile" && request.method === "GET") {
     return json(await getPublicProfile(env))
@@ -81,34 +108,38 @@ async function handleApi(request: Request, env: Env) {
   }
 
   if (path === "/api/public/plays" && request.method === "GET") {
-      return json(await listPublicPlays(env))
-    }
+    return json(await listPublicPlays(env))
+  }
 
-    if (path === "/api/auth/steam/start" && request.method === "GET") {
-      return createSteamLoginRedirect(request)
-    }
+  if (path === "/api/auth/session" && request.method === "GET") {
+    return json(await getAuthSession(request, env))
+  }
 
-    if (path === "/api/auth/steam/callback" && request.method === "GET") {
-      const steamId = await verifySteamCallback(request)
-      const profile = await fetchSteamProfile(steamId)
-      const setCookie = await createSessionCookie(request, env.SESSION_SECRET, {
-        steamId,
-        displayName: profile.displayName,
-        avatarUrl: profile.avatarUrl,
-      })
+  if (path === "/api/auth/steam/start" && request.method === "GET") {
+    return createSteamLoginRedirect(request, env.PUBLIC_ORIGIN)
+  }
 
-      return new Response(null, {
-        status: 302,
-        headers: {
-          location: "/admin",
-          "set-cookie": setCookie,
-        },
-      })
-    }
+  if (path === "/api/auth/steam/callback" && request.method === "GET") {
+    const steamId = await verifySteamCallback(request)
+    const profile = await fetchSteamProfile(steamId)
+    const setCookie = await createSessionCookie(request, env.SESSION_SECRET, {
+      steamId,
+      displayName: profile.displayName,
+      avatarUrl: profile.avatarUrl,
+    })
 
-    if (path === "/api/auth/logout" && request.method === "POST") {
-      return new Response(null, {
-        status: 204,
+    return new Response(null, {
+      status: 302,
+      headers: {
+        location: "/admin/plays",
+        "set-cookie": setCookie,
+      },
+    })
+  }
+
+  if (path === "/api/auth/logout" && request.method === "POST") {
+    return new Response(null, {
+      status: 204,
       headers: {
         "set-cookie": clearSessionCookie(request),
       },
@@ -204,10 +235,8 @@ async function handleApi(request: Request, env: Env) {
 
 export default {
   async fetch(request, env): Promise<Response> {
-    const url = new URL(request.url)
-
     try {
-      if (url.pathname.startsWith("/api/")) {
+      if (new URL(request.url).pathname.startsWith("/api/")) {
         return await handleApi(request, env)
       }
 

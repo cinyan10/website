@@ -2,12 +2,14 @@ import { describe, expect, it } from "vitest"
 import { parseBilibiliTitle } from "./bilibili"
 
 describe("parseBilibiliTitle", () => {
-  it("extracts tier, piece title, and composer from the expected format", () => {
-    expect(parseBilibiliTitle("[T2] Gymnopédie No.1 - Satie")).toEqual({
-      rawTitle: "[T2] Gymnopédie No.1 - Satie",
-      parsedPieceTitle: "Gymnopédie No.1",
-      parsedComposer: "Satie",
-      parsedTier: 2,
+  it("extracts tier and piece title after removing bilibili suffix noise", () => {
+    expect(
+      parseBilibiliTitle("[T1] Minuet in G major_哔哩哔哩_bilibili"),
+    ).toEqual({
+      rawTitle: "[T1] Minuet in G major",
+      parsedPieceTitle: "Minuet in G major",
+      parsedComposer: null,
+      parsedTier: 1,
     })
   })
 
@@ -20,4 +22,3 @@ describe("parseBilibiliTitle", () => {
     })
   })
 })
-

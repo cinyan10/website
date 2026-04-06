@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { normalizePieceText, toIsoOrNull } from "./pieces"
+import { normalizeBilibiliUrl, normalizePieceText, toIsoOrNull } from "./pieces"
 
 describe("normalizePieceText", () => {
   it("removes punctuation and diacritics for matching", () => {
@@ -19,3 +19,12 @@ describe("toIsoOrNull", () => {
   })
 })
 
+describe("normalizeBilibiliUrl", () => {
+  it("removes bilibili query params and keeps the canonical BV path", () => {
+    expect(
+      normalizeBilibiliUrl(
+        "https://www.bilibili.com/video/BV1wfPgztEAQ/?spm_id_from=333.1387.collection.video_card.click",
+      ),
+    ).toBe("https://www.bilibili.com/video/BV1wfPgztEAQ/")
+  })
+})

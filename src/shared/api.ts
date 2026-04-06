@@ -1,3 +1,11 @@
+export type AuthSession = {
+  authenticated: boolean
+  isAdmin: boolean
+  steamId: string | null
+  displayName: string | null
+  avatarUrl: string | null
+}
+
 export type PublicProfile = {
   steamId: string
   displayName: string
@@ -12,7 +20,7 @@ export type PublicPiece = {
   composer: string
   tier: number
   slug: string
-  notes: string | null
+  referenceUrl: string | null
   isActive: boolean
   isCompleted: boolean
 }
@@ -30,20 +38,15 @@ export type PublicPlay = {
   composer: string
   tier: number
   bilibiliUrl: string
-  rawTitle: string
-  parsedTier: number | null
-  parsedPieceTitle: string | null
-  parsedComposer: string | null
   publishedAt: string | null
   finishedAt: string
-  notes: string | null
 }
 
 export type PieceInput = {
   title: string
   composer: string
   tier: number
-  notes: string | null
+  referenceUrl: string | null
   isActive: boolean
 }
 
@@ -55,13 +58,8 @@ export type PieceRecord = PublicPiece & {
 export type PlayInput = {
   pieceId: number
   bilibiliUrl: string
-  rawTitle: string
-  parsedTier: number | null
-  parsedPieceTitle: string | null
-  parsedComposer: string | null
   publishedAt: string | null
   finishedAt: string
-  notes: string | null
 }
 
 export type PlayRecord = PublicPlay & {
@@ -70,11 +68,8 @@ export type PlayRecord = PublicPlay & {
 }
 
 export type ParsePlayResult = {
-  rawTitle: string
   matchedPieceId: number | null
-  parsedPieceTitle: string | null
-  parsedComposer: string | null
-  parsedTier: number | null
+  matchedPieceTitle: string | null
   publishedAt: string | null
   warnings: string[]
 }
@@ -95,4 +90,3 @@ export type PublicPiecesResponse = {
 export type PublicPlaysResponse = {
   plays: PublicPlay[]
 }
-

@@ -30,7 +30,7 @@ CREATE INDEX IF NOT EXISTS idx_plays_finished_at ON plays(finished_at DESC);
 CREATE INDEX IF NOT EXISTS idx_plays_piece_id ON plays(piece_id);
 
 INSERT INTO pieces (title, composer, tier, slug, notes, is_active) VALUES
-  ('Minuet in G', 'Petzold/Bach', 1, 'minuet-in-g-petzold-bach', NULL, 1),
+  ('Minuet in G major', 'Petzold/Bach', 1, 'minuet-in-g-major-petzold-bach', NULL, 1),
   ('Prelude in C Major', 'Bach', 1, 'prelude-in-c-major-bach', NULL, 1),
   ('Gymnopédie No. 1', 'Satie', 2, 'gymnopedie-no-1-satie', NULL, 1),
   ('Wet Hands', 'C418', 2, 'wet-hands-c418', NULL, 1),

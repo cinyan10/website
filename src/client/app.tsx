@@ -1,5 +1,7 @@
 import {
+  type Dispatch,
   type ReactNode,
+  type SetStateAction,
   type SelectHTMLAttributes,
   useEffect,
   useMemo,
@@ -8,6 +10,7 @@ import {
 import type {
   AdminPiecesResponse,
   AdminPlaysResponse,
+  AuthSession,
   ParsePlayResult,
   PieceInput,
   PieceRecord,
@@ -18,8 +21,7 @@ import type {
   PublicProfile,
   TierProgress,
 } from "@shared/api"
-import { formatDateInputValue } from "@shared/pieces"
-import { Badge } from "@/components/ui/badge"
+import { normalizeBilibiliUrl } from "@shared/pieces"
 import { Button } from "@/components/ui/button"
 import {
   Card,
@@ -31,7 +33,6 @@ import {
 import { Input } from "@/components/ui/input"
 import { Separator } from "@/components/ui/separator"
 import { Skeleton } from "@/components/ui/skeleton"
-import { Textarea } from "@/components/ui/textarea"
 import {
   apiRequest,
   formatDate,
@@ -40,69 +41,138 @@ import {
 } from "@/lib/utils"
 
 type AdminState = "loading" | "signed_out" | "forbidden" | "ready"
+type AdminSection = "pieces" | "plays"
+type SortDirection = "asc" | "desc"
+type RecentSortKey = "tier" | "pieceTitle" | "composer" | "finishedAt"
+type PieceSortKey = "tier" | "title" | "composer" | "status"
+type HomeEditor =
+  | {
+      mode: "create" | "edit"
+      kind: "piece"
+      id: number | null
+      form: PieceInput
+    }
+  | {
+      mode: "create" | "edit"
+      kind: "play"
+      id: number | null
+      form: PlayInput
+    }
 
 const TIER_COLORS = {
-  1: "#759c5a",
-  2: "#5f8661",
-  3: "#c78a3f",
-  4: "#cd7632",
-  5: "#be5739",
-  6: "#944031",
-  7: "#7d4f96",
-  8: "#b04d7a",
+  1: "#47AA67",
+  2: "#3B876D",
+  3: "#F39C12",
+  4: "#FD7E15",
+  5: "#E84C3D",
+  6: "#A62010",
+  7: "#8B1099",
+  8: "#B83280",
 } as const
 
 const EMPTY_PIECE_FORM: PieceInput = {
   title: "",
   composer: "",
   tier: 1,
-  notes: "",
+  referenceUrl: null,
   isActive: true,
 }
 
 const EMPTY_PLAY_FORM: PlayInput = {
   pieceId: 0,
   bilibiliUrl: "",
-  rawTitle: "",
-  parsedTier: null,
-  parsedPieceTitle: "",
-  parsedComposer: "",
   publishedAt: null,
   finishedAt: new Date().toISOString(),
-  notes: "",
+}
+
+function TierBadge({ tier }: { tier: number }) {
+  return (
+    <span
+      className="inline-flex items-center rounded-full px-3 py-1 text-xs font-semibold uppercase tracking-[0.18em] text-white shadow-sm"
+      style={{
+        backgroundColor: TIER_COLORS[tier as keyof typeof TIER_COLORS],
+      }}
+    >
+      T{tier}
+    </span>
+  )
+}
+
+function CompletionBadge({ isCompleted }: { isCompleted: boolean }) {
+  return (
+    <span
+      className={[
+        "inline-flex items-center rounded-full px-3 py-1 text-xs font-semibold uppercase tracking-[0.18em] shadow-sm",
+        isCompleted
+          ? "bg-[#47AA67]/14 text-[#2f7d4a]"
+          : "bg-[#E84C3D]/14 text-[#b4372b]",
+      ].join(" ")}
+    >
+      {isCompleted ? "Finished" : "Unfinished"}
+    </span>
+  )
+}
+
+function SortHeader({
+  label,
+  active,
+  direction,
+  onClick,
+}: {
+  label: string
+  active: boolean
+  direction: SortDirection
+  onClick: () => void
+}) {
+  return (
+    <button
+      type="button"
+      className={[
+        "inline-flex items-center gap-1 font-semibold transition-colors",
+        active ? "text-foreground" : "text-muted-foreground hover:text-foreground",
+      ].join(" ")}
+      onClick={onClick}
+    >
+      <span>{label}</span>
+      {active ? (
+        <span aria-hidden="true" className="text-xs">
+          {direction === "asc" ? "↑" : "↓"}
+        </span>
+      ) : null}
+    </button>
+  )
+}
+
+function BrandName({
+  value,
+  className,
+}: {
+  value: string
+  className?: string
+}) {
+  return <span className={className}>{value}</span>
 }
 
 function AppHeader({
   profile,
-  adminHref,
+  showAdmin,
 }: {
   profile: PublicProfile | null
-  adminHref: string
+  showAdmin: boolean
 }) {
   return (
     <header className="mx-auto flex w-full max-w-7xl items-center justify-between px-6 py-6 lg:px-10">
-      <a href="/" className="flex items-center gap-4">
-        <div className="flex size-12 items-center justify-center rounded-full border border-border/70 bg-card shadow-sm">
-          <span className="font-display text-2xl">C</span>
-        </div>
-        <div className="flex flex-col">
-          <span className="text-xs font-semibold uppercase tracking-[0.28em] text-muted-foreground">
-            Personal repertoire
-          </span>
-          <span className="font-display text-3xl leading-none">Cinyan10</span>
-        </div>
-      </a>
+      <div />
 
       <nav className="flex items-center gap-2">
         <Button asChild variant="ghost" size="sm">
-          <a href="/#progress">Progress</a>
+          <a href="/">Home</a>
         </Button>
-        <Button asChild variant="ghost" size="sm">
-          <a href="/#pieces">Pieces</a>
-        </Button>
-        <Button asChild variant="outline" size="sm">
-          <a href={adminHref}>{profile ? "Admin" : "Loading"}</a>
-        </Button>
+        {showAdmin ? (
+          <Button asChild variant="outline" size="sm">
+            <a href="/admin/plays">Admin</a>
+          </Button>
+        ) : null}
       </nav>
     </header>
   )
@@ -110,7 +180,7 @@ function AppHeader({
 
 function ProgressBars({ progress }: { progress: TierProgress[] }) {
   return (
-    <div className="grid gap-4">
+    <div className="grid gap-3">
       {progress.map((item) => {
         const percent =
           item.total === 0 ? 0 : Math.round((item.completed / item.total) * 100)
@@ -118,14 +188,14 @@ function ProgressBars({ progress }: { progress: TierProgress[] }) {
         return (
           <div
             key={item.tier}
-            className="grid items-center gap-3 sm:grid-cols-[56px_minmax(0,1fr)_120px]"
+            className="grid items-center gap-3 sm:grid-cols-[48px_minmax(0,1fr)_104px]"
           >
             <span className="text-sm font-semibold text-muted-foreground">
               T{item.tier}
             </span>
             <div className="overflow-hidden rounded-full bg-muted">
               <div
-                className="h-5 rounded-full transition-[width] duration-500"
+                className="h-4 rounded-full transition-[width] duration-500"
                 style={{
                   width: `${percent}%`,
                   backgroundColor: TIER_COLORS[item.tier as keyof typeof TIER_COLORS],
@@ -133,7 +203,9 @@ function ProgressBars({ progress }: { progress: TierProgress[] }) {
               />
             </div>
             <div className="flex items-center justify-between text-sm text-muted-foreground sm:justify-end sm:gap-3">
-              <span>{item.completed}/{item.total}</span>
+              <span>
+                {item.completed}/{item.total}
+              </span>
               <span>{percent}%</span>
             </div>
           </div>
@@ -143,27 +215,329 @@ function ProgressBars({ progress }: { progress: TierProgress[] }) {
   )
 }
 
+function HomeEditModal({
+  editor,
+  pieces,
+  busy,
+  parseBusy,
+  parseWarnings,
+  error,
+  onClose,
+  onPieceChange,
+  onPlayChange,
+  onAutoParsePlay,
+  onSubmit,
+}: {
+  editor: HomeEditor | null
+  pieces: PieceRecord[]
+  busy: boolean
+  parseBusy: boolean
+  parseWarnings: string[]
+  error: string | null
+  onClose: () => void
+  onPieceChange: (updater: (current: PieceInput) => PieceInput) => void
+  onPlayChange: (updater: (current: PlayInput) => PlayInput) => void
+  onAutoParsePlay: (url: string) => Promise<void>
+  onSubmit: (event: React.FormEvent<HTMLFormElement>) => Promise<void>
+}) {
+  if (!editor) {
+    return null
+  }
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-[rgba(24,18,12,0.38)] px-6 py-10">
+      <Card className="max-h-[calc(100vh-5rem)] w-full max-w-2xl overflow-y-auto">
+        <CardHeader className="flex flex-row items-start justify-between gap-4">
+          <div>
+            <CardTitle className="text-3xl">
+              {editor.mode === "create"
+                ? editor.kind === "piece"
+                  ? "Add piece"
+                  : "Add play"
+                : editor.kind === "piece"
+                  ? "Edit piece"
+                  : "Edit play"}
+            </CardTitle>
+            <CardDescription>
+              {editor.kind === "piece"
+                ? editor.mode === "create"
+                  ? "Create a new catalog entry directly from the homepage."
+                  : "Update the catalog entry directly from the homepage."
+                : editor.mode === "create"
+                  ? "Save a new performance directly from the homepage."
+                  : "Update the saved performance without leaving the homepage."}
+            </CardDescription>
+          </div>
+          <Button type="button" variant="ghost" size="sm" onClick={onClose}>
+            Close
+          </Button>
+        </CardHeader>
+        <CardContent className="grid gap-4">
+          {error ? (
+            <div className="rounded-[1.25rem] border border-accent/20 bg-[rgba(179,110,47,0.08)] p-4 text-sm text-accent-strong">
+              {error}
+            </div>
+          ) : null}
+
+          {editor.kind === "piece" ? (
+            <form className="grid gap-4" onSubmit={onSubmit}>
+              <div className="grid gap-4 md:grid-cols-2">
+                <FormField label="Title">
+                  <Input
+                    value={editor.form.title}
+                    onChange={(event) =>
+                      onPieceChange((current) => ({
+                        ...current,
+                        title: event.target.value,
+                      }))
+                    }
+                  />
+                </FormField>
+                <FormField label="Composer">
+                  <Input
+                    value={editor.form.composer}
+                    onChange={(event) =>
+                      onPieceChange((current) => ({
+                        ...current,
+                        composer: event.target.value,
+                      }))
+                    }
+                  />
+                </FormField>
+              </div>
+
+              <div className="grid gap-4 md:grid-cols-[160px_minmax(0,1fr)]">
+                <FormField label="Tier">
+                  <NativeSelect
+                    value={editor.form.tier}
+                    onChange={(event) =>
+                      onPieceChange((current) => ({
+                        ...current,
+                        tier: Number(event.target.value),
+                      }))
+                    }
+                  >
+                    {Array.from({ length: 8 }, (_, index) => index + 1).map((tier) => (
+                      <option key={tier} value={tier}>
+                        T{tier}
+                      </option>
+                    ))}
+                  </NativeSelect>
+                </FormField>
+
+                <FormField label="Piece link (optional)">
+                  <Input
+                    value={editor.form.referenceUrl ?? ""}
+                    placeholder="https://..."
+                    onChange={(event) =>
+                      onPieceChange((current) => ({
+                        ...current,
+                        referenceUrl: event.target.value || null,
+                      }))
+                    }
+                  />
+                </FormField>
+              </div>
+
+              <label className="flex items-center gap-3 text-sm text-muted-foreground">
+                <input
+                  type="checkbox"
+                  checked={editor.form.isActive}
+                  onChange={(event) =>
+                    onPieceChange((current) => ({
+                      ...current,
+                      isActive: event.target.checked,
+                    }))
+                  }
+                />
+                Show this piece on the public site
+              </label>
+
+              <div className="flex flex-wrap gap-3">
+                <Button type="submit" disabled={busy}>
+                  {busy
+                    ? "Saving..."
+                    : editor.mode === "create"
+                      ? "Create piece"
+                      : "Update piece"}
+                </Button>
+                <Button type="button" variant="outline" onClick={onClose}>
+                  Cancel
+                </Button>
+              </div>
+            </form>
+          ) : (
+            <form className="grid gap-4" onSubmit={onSubmit}>
+              <FormField label="Video URL">
+                <Input
+                  value={editor.form.bilibiliUrl}
+                  onChange={(event) =>
+                    onPlayChange((current) => ({
+                      ...current,
+                        bilibiliUrl: event.target.value,
+                      }))
+                    }
+                  onPaste={(event) => {
+                    const pasted = event.clipboardData.getData("text")
+                    const normalized = normalizeBilibiliUrl(pasted)
+                    onPlayChange((current) => ({
+                      ...current,
+                      bilibiliUrl: normalized,
+                    }))
+                    if (editor.mode === "create" && pasted.trim()) {
+                      void onAutoParsePlay(normalized)
+                    }
+                  }}
+                  onBlur={(event) =>
+                    (() => {
+                      const normalized = normalizeBilibiliUrl(event.target.value)
+                      onPlayChange((current) => ({
+                        ...current,
+                        bilibiliUrl: normalized,
+                      }))
+                      if (editor.mode === "create" && normalized.trim()) {
+                        void onAutoParsePlay(normalized)
+                      }
+                    })()
+                  }
+                />
+              </FormField>
+
+              {editor.mode === "create" ? (
+                <p className="text-sm text-muted-foreground">
+                  Paste a Bilibili link to auto-match the piece and fill the finish
+                  date.
+                </p>
+              ) : null}
+
+              {parseBusy ? (
+                <p className="text-sm text-muted-foreground">Parsing link...</p>
+              ) : null}
+
+              {parseWarnings.length > 0 ? (
+                <div className="rounded-[1.25rem] border border-border/70 bg-background/70 p-4 text-sm text-muted-foreground">
+                  <p className="mb-2 font-semibold text-foreground">Parse warnings</p>
+                  <ul className="grid gap-1">
+                    {parseWarnings.map((warning) => (
+                      <li key={warning}>• {warning}</li>
+                    ))}
+                  </ul>
+                </div>
+              ) : null}
+
+              <div className="grid gap-4 md:grid-cols-2">
+                <FormField label="Selected piece">
+                  <NativeSelect
+                    value={editor.form.pieceId}
+                    onChange={(event) =>
+                      onPlayChange((current) => ({
+                        ...current,
+                        pieceId: Number(event.target.value),
+                      }))
+                    }
+                  >
+                    <option value={0}>Choose an existing piece</option>
+                    {pieces.map((piece) => (
+                      <option key={piece.id} value={piece.id}>
+                        T{piece.tier} · {piece.title}
+                      </option>
+                    ))}
+                  </NativeSelect>
+                </FormField>
+
+                <FormField label="Finished at">
+                  <Input
+                    type="datetime-local"
+                    value={toDatetimeLocalValue(editor.form.finishedAt)}
+                    onChange={(event) =>
+                      onPlayChange((current) => ({
+                        ...current,
+                        finishedAt: fromDatetimeLocalValue(event.target.value),
+                      }))
+                    }
+                  />
+                </FormField>
+              </div>
+
+              {editor.form.publishedAt ? (
+                <p className="text-sm text-muted-foreground">
+                  Published at: {formatDate(editor.form.publishedAt)}
+                </p>
+              ) : null}
+
+              <div className="flex flex-wrap gap-3">
+                <Button type="submit" disabled={busy}>
+                  {busy
+                    ? "Saving..."
+                    : editor.mode === "create"
+                      ? "Save play"
+                      : "Update play"}
+                </Button>
+                <Button type="button" variant="outline" onClick={onClose}>
+                  Cancel
+                </Button>
+              </div>
+            </form>
+          )}
+        </CardContent>
+      </Card>
+    </div>
+  )
+}
+
 function PublicHome() {
   const [profile, setProfile] = useState<PublicProfile | null>(null)
+  const [session, setSession] = useState<AuthSession | null>(null)
   const [piecesData, setPiecesData] = useState<PublicPiecesResponse | null>(null)
   const [playsData, setPlaysData] = useState<PublicPlaysResponse | null>(null)
+  const [adminPieces, setAdminPieces] = useState<PieceRecord[]>([])
+  const [homeEditor, setHomeEditor] = useState<HomeEditor | null>(null)
+  const [editorBusy, setEditorBusy] = useState(false)
+  const [parseBusy, setParseBusy] = useState(false)
+  const [parseWarnings, setParseWarnings] = useState<string[]>([])
+  const [editorError, setEditorError] = useState<string | null>(null)
   const [loading, setLoading] = useState(true)
-  const [selectedTier, setSelectedTier] = useState<number | "all">("all")
+  const [catalogView, setCatalogView] = useState<"recent" | "pieces">("recent")
+  const [recentSort, setRecentSort] = useState<{
+    key: RecentSortKey
+    direction: SortDirection
+  }>({
+    key: "finishedAt",
+    direction: "desc",
+  })
+  const [pieceSort, setPieceSort] = useState<{
+    key: PieceSortKey
+    direction: SortDirection
+  }>({
+    key: "tier",
+    direction: "asc",
+  })
+
+  async function refreshPublicHomeData() {
+    const [piecesResult, playsResult] = await Promise.all([
+      apiRequest<PublicPiecesResponse>("/api/public/pieces"),
+      apiRequest<PublicPlaysResponse>("/api/public/plays"),
+    ])
+    setPiecesData(piecesResult)
+    setPlaysData(playsResult)
+  }
 
   useEffect(() => {
     let mounted = true
 
     void Promise.all([
       apiRequest<PublicProfile>("/api/public/profile"),
+      apiRequest<AuthSession>("/api/auth/session"),
       apiRequest<PublicPiecesResponse>("/api/public/pieces"),
       apiRequest<PublicPlaysResponse>("/api/public/plays"),
     ])
-      .then(([profileResult, piecesResult, playsResult]) => {
+      .then(([profileResult, sessionResult, piecesResult, playsResult]) => {
         if (!mounted) {
           return
         }
 
         setProfile(profileResult)
+        setSession(sessionResult)
         setPiecesData(piecesResult)
         setPlaysData(playsResult)
       })
@@ -178,263 +552,511 @@ function PublicHome() {
     }
   }, [])
 
-  const filteredPieces = useMemo(() => {
-    const pieces = piecesData?.pieces ?? []
-    if (selectedTier === "all") {
-      return pieces
+  useEffect(() => {
+    if (!session?.isAdmin) {
+      setAdminPieces([])
+      return
     }
-    return pieces.filter((piece) => piece.tier === selectedTier)
-  }, [piecesData?.pieces, selectedTier])
+
+    void apiRequest<AdminPiecesResponse>("/api/admin/pieces")
+      .then((result) => setAdminPieces(result.pieces))
+      .catch(() => undefined)
+  }, [session?.isAdmin])
+
+  const completedPiecesCount = piecesData?.pieces.filter((piece) => piece.isCompleted).length ?? 0
+  const totalPiecesCount = piecesData?.pieces.length ?? 0
+  const canEditFromHome = Boolean(session?.isAdmin)
+
+  const sortedRecentPlays = useMemo(() => {
+    const plays = [...(playsData?.plays ?? [])]
+    const modifier = recentSort.direction === "asc" ? 1 : -1
+
+    plays.sort((left, right) => {
+      switch (recentSort.key) {
+        case "tier":
+          return (left.tier - right.tier) * modifier
+        case "pieceTitle":
+          return left.pieceTitle.localeCompare(right.pieceTitle) * modifier
+        case "composer":
+          return left.composer.localeCompare(right.composer) * modifier
+        case "finishedAt":
+          return (
+            (new Date(left.finishedAt).getTime() - new Date(right.finishedAt).getTime()) *
+            modifier
+          )
+      }
+    })
+
+    return plays
+  }, [playsData?.plays, recentSort])
+
+  const sortedPieces = useMemo(() => {
+    const pieces = [...(piecesData?.pieces ?? [])]
+    const modifier = pieceSort.direction === "asc" ? 1 : -1
+
+    pieces.sort((left, right) => {
+      switch (pieceSort.key) {
+        case "tier":
+          return (left.tier - right.tier) * modifier
+        case "title":
+          return left.title.localeCompare(right.title) * modifier
+        case "composer":
+          return left.composer.localeCompare(right.composer) * modifier
+        case "status":
+          return ((Number(left.isCompleted) - Number(right.isCompleted)) * modifier)
+      }
+    })
+
+    return pieces
+  }, [pieceSort, piecesData?.pieces])
+
+  function toggleRecentSort(key: RecentSortKey) {
+    setRecentSort((current) => ({
+      key,
+      direction:
+        current.key === key ? (current.direction === "asc" ? "desc" : "asc") : "asc",
+    }))
+  }
+
+  function togglePieceSort(key: PieceSortKey) {
+    setPieceSort((current) => ({
+      key,
+      direction:
+        current.key === key ? (current.direction === "asc" ? "desc" : "asc") : "asc",
+    }))
+  }
+
+  async function handleHomeEditorSubmit(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (!homeEditor) {
+      return
+    }
+
+    setEditorBusy(true)
+    setEditorError(null)
+
+    try {
+      if (homeEditor.kind === "piece") {
+        const endpoint =
+          homeEditor.mode === "create" ? "/api/admin/pieces" : `/api/admin/pieces/${homeEditor.id}`
+        const response = await apiRequest<AdminPiecesResponse>(endpoint, {
+          method: homeEditor.mode === "create" ? "POST" : "PUT",
+          body: JSON.stringify(homeEditor.form),
+        })
+        setAdminPieces(response.pieces)
+      } else {
+        const endpoint =
+          homeEditor.mode === "create" ? "/api/admin/plays" : `/api/admin/plays/${homeEditor.id}`
+        await apiRequest<AdminPlaysResponse>(endpoint, {
+          method: homeEditor.mode === "create" ? "POST" : "PUT",
+          body: JSON.stringify(homeEditor.form),
+        })
+      }
+
+      await refreshPublicHomeData()
+      setHomeEditor(null)
+    } catch (error) {
+      setEditorError((error as Error).message)
+    } finally {
+      setEditorBusy(false)
+    }
+  }
+
+  async function handleAutoParseHomePlay(url: string) {
+    if (!url.trim()) {
+      setParseWarnings([])
+      return
+    }
+
+    setParseBusy(true)
+    setEditorError(null)
+
+    try {
+      const normalizedUrl = normalizeBilibiliUrl(url)
+      const result = await apiRequest<ParsePlayResult>("/api/admin/plays/parse", {
+        method: "POST",
+        body: JSON.stringify({ bilibiliUrl: normalizedUrl }),
+      })
+
+      setParseWarnings(result.warnings)
+      setHomeEditor((current) =>
+        current?.kind === "play"
+          ? {
+              ...current,
+              form: {
+                ...current.form,
+                bilibiliUrl: normalizedUrl,
+                pieceId: result.matchedPieceId ?? current.form.pieceId,
+                publishedAt: result.publishedAt,
+                finishedAt: result.publishedAt ?? current.form.finishedAt,
+              },
+            }
+          : current,
+      )
+    } catch (error) {
+      setEditorError((error as Error).message)
+      setParseWarnings([])
+    } finally {
+      setParseBusy(false)
+    }
+  }
 
   return (
     <div className="page-shell">
       <div className="hero-veil poster-grid relative">
-        <AppHeader profile={profile} adminHref="/admin" />
+        <AppHeader profile={profile} showAdmin={Boolean(session?.isAdmin)} />
 
-        <main className="mx-auto flex max-w-7xl flex-col gap-24 px-6 pb-20 lg:px-10">
-          <section className="section-reveal relative grid min-h-[calc(100svh-7rem)] items-center gap-10 lg:grid-cols-[minmax(0,1.05fr)_minmax(380px,0.95fr)]">
-            <div className="max-w-2xl">
-              <Badge variant="accent" className="mb-6 w-fit">
-                Piano Progress Bars
-              </Badge>
-              <p className="mb-4 text-sm font-semibold uppercase tracking-[0.38em] text-muted-foreground">
-                Repertoire journal
-              </p>
-              <h1 className="font-display text-6xl leading-[0.95] text-foreground sm:text-7xl lg:text-[7.5rem]">
-                Cinyan10
-              </h1>
-              <p className="mt-6 max-w-xl text-lg leading-8 text-muted-foreground">
-                {profile?.headline ??
-                  "Building a piano repertoire one tier at a time."}
-              </p>
-              <p className="mt-4 max-w-xl text-sm leading-7 text-muted-foreground">
-                {profile?.bio ??
-                  "A public notebook of finished pieces, current difficulty curve, and recent uploads from Bilibili."}
-              </p>
-              <div className="mt-10 flex flex-wrap gap-3">
-                <Button asChild size="lg">
-                  <a href="#progress">View progress</a>
-                </Button>
-                <Button asChild variant="outline" size="lg">
-                  <a href="#recent">Recent finishes</a>
-                </Button>
-              </div>
-            </div>
-
-            <div className="relative isolate flex items-center justify-center">
-              <div className="float-slow absolute left-8 top-8 size-24 rounded-full bg-[rgba(179,110,47,0.14)] blur-2xl" />
-              <div className="float-delayed absolute right-10 top-24 size-32 rounded-full bg-[rgba(89,61,31,0.12)] blur-2xl" />
-              <div className="float-slow absolute bottom-10 left-12 size-36 rounded-full bg-[rgba(255,255,255,0.32)] blur-3xl" />
-
-              <div className="relative w-full max-w-xl rounded-[2.5rem] border border-white/50 bg-[linear-gradient(180deg,rgba(255,250,245,0.92),rgba(247,239,230,0.84))] p-6 shadow-[0_30px_80px_rgba(64,44,24,0.14)] backdrop-blur-md">
-                <div className="hero-keyboard mb-6 h-44 rounded-[2rem]" />
-                <div className="grid gap-6 sm:grid-cols-[136px_minmax(0,1fr)]">
+        <main className="mx-auto flex max-w-7xl flex-col gap-8 px-6 pb-16 lg:px-10">
+          <section className="section-reveal">
+            <div className="grid gap-6 lg:grid-cols-[280px_minmax(0,50rem)] lg:justify-center">
+              <Card className="overflow-hidden">
+                <CardContent className="flex h-full flex-col items-center justify-center gap-4 p-6 text-center">
                   <div className="overflow-hidden rounded-[2rem] border border-border/60 bg-card shadow-sm">
                     {loading ? (
-                      <Skeleton className="size-[136px]" />
+                      <Skeleton className="size-[148px]" />
                     ) : profile?.avatarUrl ? (
                       <img
                         src={profile.avatarUrl}
                         alt={profile.displayName}
-                        className="size-[136px] object-cover"
+                        className="size-[148px] object-cover"
                       />
                     ) : (
-                      <div className="flex size-[136px] items-center justify-center bg-muted font-display text-5xl">
+                      <div className="flex size-[148px] items-center justify-center bg-muted font-display text-5xl">
                         C
                       </div>
                     )}
                   </div>
-                  <div className="flex flex-col justify-between gap-5">
-                    <div>
-                      <p className="text-xs font-semibold uppercase tracking-[0.28em] text-muted-foreground">
-                        Steam identity
-                      </p>
-                      <h2 className="mt-2 font-display text-4xl">
-                        {profile?.displayName ?? "Cinyan10"}
-                      </h2>
-                    </div>
-
-                    <div className="grid gap-3 sm:grid-cols-2">
-                      <div className="rounded-[1.5rem] border border-border/70 bg-background/70 p-4">
-                        <p className="text-xs font-semibold uppercase tracking-[0.22em] text-muted-foreground">
-                          Catalog size
-                        </p>
-                        <p className="mt-2 text-3xl font-semibold">
-                          {piecesData?.pieces.length ?? 0}
-                        </p>
-                      </div>
-                      <div className="rounded-[1.5rem] border border-border/70 bg-background/70 p-4">
-                        <p className="text-xs font-semibold uppercase tracking-[0.22em] text-muted-foreground">
-                          Finished pieces
-                        </p>
-                        <p className="mt-2 text-3xl font-semibold">
-                          {piecesData?.pieces.filter((piece) => piece.isCompleted).length ?? 0}
-                        </p>
-                      </div>
-                    </div>
+                  <div>
+                    <BrandName
+                      value={profile?.displayName ?? "Cinyan10"}
+                      className="font-brand text-5xl leading-none tracking-[-0.03em]"
+                    />
                   </div>
-                </div>
-              </div>
+                </CardContent>
+              </Card>
+
+              <Card className="lg:max-w-[50rem]">
+                <CardHeader className="mx-auto flex w-full max-w-[46rem] flex-row items-center justify-between gap-4 pb-4">
+                  <CardTitle className="text-3xl">Completions</CardTitle>
+                  <CardDescription className="text-base text-foreground">
+                    {completedPiecesCount}/{totalPiecesCount}
+                  </CardDescription>
+                </CardHeader>
+                <CardContent className="mx-auto w-full max-w-[46rem]">
+                  {loading ? (
+                    <div className="grid gap-3">
+                      {Array.from({ length: 8 }, (_, index) => (
+                        <Skeleton key={index} className="h-4 w-full" />
+                      ))}
+                    </div>
+                  ) : (
+                    <ProgressBars progress={piecesData?.progress ?? []} />
+                  )}
+                </CardContent>
+              </Card>
             </div>
           </section>
 
-          <section id="progress" className="section-reveal grid gap-6 lg:grid-cols-[minmax(0,0.8fr)_minmax(0,1.2fr)]">
-            <div className="max-w-lg">
-              <p className="text-xs font-semibold uppercase tracking-[0.28em] text-muted-foreground">
-                Difficulty overview
-              </p>
-              <h2 className="mt-3 font-display text-5xl leading-none">
-                Progress by tier
-              </h2>
-              <p className="mt-4 text-sm leading-7 text-muted-foreground">
-                Each bar tracks finished pieces against the current repertoire
-                catalog for that tier. A piece counts once, even if there are
-                multiple performance uploads.
-              </p>
-            </div>
-
+          <section className="section-reveal">
             <Card>
-              <CardHeader>
-                <CardTitle className="text-4xl">Completion bars</CardTitle>
-                <CardDescription>
-                  Inspired by the tier progress rhythm from the referenced
-                  KZCharm profile, translated into a warmer piano surface.
-                </CardDescription>
+              <CardHeader className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+                <div>
+                  <CardTitle className="text-3xl">
+                    {catalogView === "recent" ? "Latest finished plays" : "All pieces"}
+                  </CardTitle>
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  <Button
+                    variant={catalogView === "recent" ? "default" : "outline"}
+                    size="sm"
+                    onClick={() => setCatalogView("recent")}
+                  >
+                    Latest plays
+                  </Button>
+                  <Button
+                    variant={catalogView === "pieces" ? "default" : "outline"}
+                    size="sm"
+                    onClick={() => setCatalogView("pieces")}
+                  >
+                    All pieces
+                  </Button>
+                  {canEditFromHome ? (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      aria-label={
+                        catalogView === "recent" ? "Add new play" : "Add new piece"
+                      }
+                      title={
+                        catalogView === "recent" ? "Add new play" : "Add new piece"
+                      }
+                      onClick={() => {
+                        setEditorError(null)
+                        setParseWarnings([])
+                        setHomeEditor(
+                          catalogView === "recent"
+                            ? {
+                                mode: "create",
+                                kind: "play",
+                                id: null,
+                                form: {
+                                  ...EMPTY_PLAY_FORM,
+                                  finishedAt: new Date().toISOString(),
+                                },
+                              }
+                            : {
+                                mode: "create",
+                                kind: "piece",
+                                id: null,
+                                form: { ...EMPTY_PIECE_FORM },
+                              },
+                        )
+                      }}
+                    >
+                      +
+                    </Button>
+                  ) : null}
+                </div>
               </CardHeader>
-              <CardContent>
-                {loading ? (
-                  <div className="grid gap-4">
-                    {Array.from({ length: 8 }, (_, index) => (
-                      <Skeleton key={index} className="h-5 w-full" />
-                    ))}
-                  </div>
+              <CardContent className="overflow-x-auto">
+                {catalogView === "recent" ? (
+                  <table className="w-full min-w-[720px] border-collapse text-left">
+                    <thead>
+                      <tr className="border-b border-border/70 text-sm text-muted-foreground">
+                        <th className="py-3 pr-4">
+                          <SortHeader
+                            label="Tier"
+                            active={recentSort.key === "tier"}
+                            direction={recentSort.direction}
+                            onClick={() => toggleRecentSort("tier")}
+                          />
+                        </th>
+                        <th className="py-3 pr-4">
+                          <SortHeader
+                            label="Piece"
+                            active={recentSort.key === "pieceTitle"}
+                            direction={recentSort.direction}
+                            onClick={() => toggleRecentSort("pieceTitle")}
+                          />
+                        </th>
+                        <th className="py-3 pr-4">
+                          <SortHeader
+                            label="Composer"
+                            active={recentSort.key === "composer"}
+                            direction={recentSort.direction}
+                            onClick={() => toggleRecentSort("composer")}
+                          />
+                        </th>
+                        <th className="py-3 pr-4">
+                          <SortHeader
+                            label="Finished"
+                            active={recentSort.key === "finishedAt"}
+                            direction={recentSort.direction}
+                            onClick={() => toggleRecentSort("finishedAt")}
+                          />
+                        </th>
+                        {canEditFromHome ? (
+                          <th className="py-3 font-semibold text-muted-foreground">
+                            Edit
+                          </th>
+                        ) : null}
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {sortedRecentPlays.map((play) => (
+                        <tr key={play.id} className="border-b border-border/50 last:border-b-0">
+                          <td className="py-4 pr-4">
+                            <TierBadge tier={play.tier} />
+                          </td>
+                          <td className="py-4 pr-4 font-semibold">
+                            <a
+                              href={play.bilibiliUrl}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="transition-colors hover:text-accent-strong hover:underline"
+                            >
+                              {play.pieceTitle}
+                            </a>
+                          </td>
+                          <td className="py-4 pr-4 text-muted-foreground">
+                            {play.composer}
+                          </td>
+                          <td className="py-4 pr-4 text-muted-foreground">
+                            {formatDate(play.finishedAt)}
+                          </td>
+                          {canEditFromHome ? (
+                            <td className="py-4">
+                              <Button
+                                type="button"
+                                variant="outline"
+                                size="sm"
+                                onClick={() => {
+                                  setEditorError(null)
+                                  setParseWarnings([])
+                                  setHomeEditor({
+                                    mode: "edit",
+                                    kind: "play",
+                                    id: play.id,
+                                    form: {
+                                      pieceId: play.pieceId,
+                                      bilibiliUrl: play.bilibiliUrl,
+                                      publishedAt: play.publishedAt,
+                                      finishedAt: play.finishedAt,
+                                    },
+                                  })
+                                }}
+                              >
+                                Edit
+                              </Button>
+                            </td>
+                          ) : null}
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
                 ) : (
-                  <ProgressBars progress={piecesData?.progress ?? []} />
+                  <table className="w-full min-w-[720px] border-collapse text-left">
+                    <thead>
+                      <tr className="border-b border-border/70 text-sm text-muted-foreground">
+                        <th className="py-3 pr-4">
+                          <SortHeader
+                            label="Tier"
+                            active={pieceSort.key === "tier"}
+                            direction={pieceSort.direction}
+                            onClick={() => togglePieceSort("tier")}
+                          />
+                        </th>
+                        <th className="py-3 pr-4">
+                          <SortHeader
+                            label="Piece"
+                            active={pieceSort.key === "title"}
+                            direction={pieceSort.direction}
+                            onClick={() => togglePieceSort("title")}
+                          />
+                        </th>
+                        <th className="py-3 pr-4">
+                          <SortHeader
+                            label="Composer"
+                            active={pieceSort.key === "composer"}
+                            direction={pieceSort.direction}
+                            onClick={() => togglePieceSort("composer")}
+                          />
+                        </th>
+                        <th className="py-3 pr-4">
+                          <SortHeader
+                            label="Status"
+                            active={pieceSort.key === "status"}
+                            direction={pieceSort.direction}
+                            onClick={() => togglePieceSort("status")}
+                          />
+                        </th>
+                        {canEditFromHome ? (
+                          <th className="py-3 font-semibold text-muted-foreground">
+                            Edit
+                          </th>
+                        ) : null}
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {sortedPieces.map((piece) => (
+                        <tr key={piece.id} className="border-b border-border/50 last:border-b-0">
+                          <td className="py-4 pr-4">
+                            <TierBadge tier={piece.tier} />
+                          </td>
+                          <td className="py-4 pr-4 font-semibold">
+                            {piece.referenceUrl ? (
+                              <a
+                                href={piece.referenceUrl}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="transition-colors hover:text-accent-strong hover:underline"
+                              >
+                                {piece.title}
+                              </a>
+                            ) : (
+                              piece.title
+                            )}
+                          </td>
+                          <td className="py-4 pr-4 text-muted-foreground">
+                            {piece.composer}
+                          </td>
+                          <td className="py-4 pr-4 text-muted-foreground">
+                            <CompletionBadge isCompleted={piece.isCompleted} />
+                          </td>
+                          {canEditFromHome ? (
+                            <td className="py-4">
+                              <Button
+                                type="button"
+                                variant="outline"
+                                size="sm"
+                                onClick={() => {
+                                  setEditorError(null)
+                                  setParseWarnings([])
+                                  setHomeEditor({
+                                    mode: "edit",
+                                    kind: "piece",
+                                    id: piece.id,
+                                    form: {
+                                      title: piece.title,
+                                      composer: piece.composer,
+                                      tier: piece.tier,
+                                      referenceUrl: piece.referenceUrl,
+                                      isActive: piece.isActive,
+                                    },
+                                  })
+                                }}
+                              >
+                                Edit
+                              </Button>
+                            </td>
+                          ) : null}
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
                 )}
               </CardContent>
             </Card>
           </section>
-
-          <section id="recent" className="section-reveal grid gap-6">
-            <div className="flex flex-col gap-4 md:flex-row md:items-end md:justify-between">
-              <div>
-                <p className="text-xs font-semibold uppercase tracking-[0.28em] text-muted-foreground">
-                  Recent performances
-                </p>
-                <h2 className="mt-3 font-display text-5xl leading-none">
-                  Latest finishes
-                </h2>
-              </div>
-              <p className="max-w-lg text-sm leading-7 text-muted-foreground">
-                New uploads are ordered by finished date, not by catalog tier,
-                so the page reads like a real playing timeline.
-              </p>
-            </div>
-
-            <div className="grid gap-4 lg:grid-cols-2">
-              {(playsData?.plays ?? []).map((play) => (
-                <Card key={play.id} className="overflow-hidden">
-                  <CardContent className="grid gap-6 p-6 sm:grid-cols-[auto_minmax(0,1fr)] sm:items-center">
-                    <div
-                      className="flex size-16 items-center justify-center rounded-[1.5rem] text-lg font-bold text-white"
-                      style={{
-                        backgroundColor: TIER_COLORS[play.tier as keyof typeof TIER_COLORS],
-                      }}
-                    >
-                      T{play.tier}
-                    </div>
-                    <div className="flex flex-col gap-3">
-                      <div className="flex flex-wrap items-center gap-3">
-                        <h3 className="text-xl font-semibold">{play.pieceTitle}</h3>
-                        <Badge>{play.composer}</Badge>
-                      </div>
-                      <p className="text-sm text-muted-foreground">
-                        {formatDate(play.finishedAt)}
-                      </p>
-                      <div className="flex flex-wrap gap-3">
-                        <Button asChild variant="outline" size="sm">
-                          <a href={play.bilibiliUrl} target="_blank" rel="noreferrer">
-                            Open Bilibili
-                          </a>
-                        </Button>
-                        <span className="text-sm text-muted-foreground">
-                          {play.rawTitle}
-                        </span>
-                      </div>
-                    </div>
-                  </CardContent>
-                </Card>
-              ))}
-            </div>
-          </section>
-
-          <section id="pieces" className="section-reveal grid gap-6">
-            <div className="flex flex-col gap-5 lg:flex-row lg:items-end lg:justify-between">
-              <div>
-                <p className="text-xs font-semibold uppercase tracking-[0.28em] text-muted-foreground">
-                  Catalog
-                </p>
-                <h2 className="mt-3 font-display text-5xl leading-none">
-                  Pieces by difficulty
-                </h2>
-              </div>
-              <div className="flex flex-wrap gap-2">
-                <Button
-                  variant={selectedTier === "all" ? "default" : "outline"}
-                  size="sm"
-                  onClick={() => setSelectedTier("all")}
-                >
-                  All
-                </Button>
-                {Array.from({ length: 8 }, (_, index) => index + 1).map((tier) => (
-                  <Button
-                    key={tier}
-                    variant={selectedTier === tier ? "default" : "outline"}
-                    size="sm"
-                    onClick={() => setSelectedTier(tier)}
-                  >
-                    T{tier}
-                  </Button>
-                ))}
-              </div>
-            </div>
-
-            <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
-              {filteredPieces.map((piece) => (
-                <Card key={piece.id} className="rounded-[1.75rem]">
-                  <CardContent className="flex h-full flex-col gap-4 p-5">
-                    <div className="flex items-start justify-between gap-4">
-                      <div>
-                        <p className="text-lg font-semibold leading-snug">{piece.title}</p>
-                        <p className="mt-1 text-sm text-muted-foreground">
-                          {piece.composer}
-                        </p>
-                      </div>
-                      <div
-                        className="rounded-full px-3 py-1 text-xs font-semibold text-white"
-                        style={{
-                          backgroundColor:
-                            TIER_COLORS[piece.tier as keyof typeof TIER_COLORS],
-                        }}
-                      >
-                        T{piece.tier}
-                      </div>
-                    </div>
-                    <Separator />
-                    <div className="flex items-center justify-between">
-                      <span className="text-sm text-muted-foreground">
-                        {piece.isCompleted ? "Finished and logged" : "Still in the queue"}
-                      </span>
-                      <Badge variant={piece.isCompleted ? "success" : "default"}>
-                        {piece.isCompleted ? "Complete" : "Open"}
-                      </Badge>
-                    </div>
-                  </CardContent>
-                </Card>
-              ))}
-            </div>
-          </section>
         </main>
+        <HomeEditModal
+          editor={homeEditor}
+          pieces={adminPieces}
+          busy={editorBusy}
+          parseBusy={parseBusy}
+          parseWarnings={parseWarnings}
+          error={editorError}
+          onClose={() => {
+            if (!editorBusy) {
+              setHomeEditor(null)
+              setEditorError(null)
+              setParseWarnings([])
+            }
+          }}
+          onPieceChange={(updater) =>
+            setHomeEditor((current) =>
+              current?.kind === "piece"
+                ? {
+                    ...current,
+                    form: updater(current.form),
+                  }
+                : current,
+            )
+          }
+          onPlayChange={(updater) =>
+            setHomeEditor((current) =>
+              current?.kind === "play"
+                ? {
+                    ...current,
+                    form: updater(current.form),
+                  }
+                : current,
+            )
+          }
+          onAutoParsePlay={handleAutoParseHomePlay}
+          onSubmit={handleHomeEditorSubmit}
+        />
       </div>
     </div>
   )
@@ -472,7 +1094,345 @@ function FormField({
   )
 }
 
-function AdminPage() {
+function AdminNav({ section }: { section: AdminSection }) {
+  return (
+    <div className="flex flex-wrap gap-3">
+      <Button asChild variant={section === "plays" ? "default" : "outline"}>
+        <a href="/admin/plays">Manage plays</a>
+      </Button>
+      <Button asChild variant={section === "pieces" ? "default" : "outline"}>
+        <a href="/admin/pieces">Manage pieces</a>
+      </Button>
+    </div>
+  )
+}
+
+function PieceManager({
+  pieces,
+  pieceEditId,
+  pieceForm,
+  busy,
+  onSave,
+  onReset,
+  onEdit,
+  setPieceForm,
+}: {
+  pieces: PieceRecord[]
+  pieceEditId: number | null
+  pieceForm: PieceInput
+  busy: string | null
+  onSave: (event: React.FormEvent<HTMLFormElement>) => Promise<void>
+  onReset: () => void
+  onEdit: (piece: PieceRecord) => void
+  setPieceForm: Dispatch<SetStateAction<PieceInput>>
+}) {
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle className="text-4xl">Manage pieces</CardTitle>
+        <CardDescription>
+          Keep the catalog clean, assign the tier, and optionally attach a piece
+          link for public viewing.
+        </CardDescription>
+      </CardHeader>
+      <CardContent className="grid gap-8">
+        <form className="grid gap-4" onSubmit={onSave}>
+          <div className="grid gap-4 md:grid-cols-2">
+            <FormField label="Title">
+              <Input
+                value={pieceForm.title}
+                onChange={(event) =>
+                  setPieceForm((current) => ({
+                    ...current,
+                    title: event.target.value,
+                  }))
+                }
+              />
+            </FormField>
+            <FormField label="Composer">
+              <Input
+                value={pieceForm.composer}
+                onChange={(event) =>
+                  setPieceForm((current) => ({
+                    ...current,
+                    composer: event.target.value,
+                  }))
+                }
+              />
+            </FormField>
+          </div>
+
+          <div className="grid gap-4 md:grid-cols-[160px_minmax(0,1fr)]">
+            <FormField label="Tier">
+              <NativeSelect
+                value={pieceForm.tier}
+                onChange={(event) =>
+                  setPieceForm((current) => ({
+                    ...current,
+                    tier: Number(event.target.value),
+                  }))
+                }
+              >
+                {Array.from({ length: 8 }, (_, index) => index + 1).map((tier) => (
+                  <option key={tier} value={tier}>
+                    T{tier}
+                  </option>
+                ))}
+              </NativeSelect>
+            </FormField>
+
+            <FormField label="Piece link (optional)">
+              <Input
+                value={pieceForm.referenceUrl ?? ""}
+                placeholder="https://..."
+                onChange={(event) =>
+                  setPieceForm((current) => ({
+                    ...current,
+                    referenceUrl: event.target.value || null,
+                  }))
+                }
+              />
+            </FormField>
+          </div>
+
+          <label className="flex items-center gap-3 text-sm text-muted-foreground">
+            <input
+              type="checkbox"
+              checked={pieceForm.isActive}
+              onChange={(event) =>
+                setPieceForm((current) => ({
+                  ...current,
+                  isActive: event.target.checked,
+                }))
+              }
+            />
+            Show this piece on the public site
+          </label>
+
+          <div className="flex flex-wrap gap-3">
+            <Button type="submit" disabled={busy === "piece"}>
+              {busy === "piece"
+                ? "Saving..."
+                : pieceEditId === null
+                  ? "Create piece"
+                  : "Update piece"}
+            </Button>
+            <Button type="button" variant="outline" onClick={onReset}>
+              Reset
+            </Button>
+          </div>
+        </form>
+
+        <Separator />
+
+        <div className="grid gap-3">
+          {pieces.map((piece) => (
+            <button
+              key={piece.id}
+              type="button"
+              className="rounded-[1.5rem] border border-border/70 bg-background/55 p-4 text-left transition hover:bg-background/80"
+              onClick={() => onEdit(piece)}
+            >
+              <div className="flex items-start justify-between gap-4">
+                <div className="flex flex-col gap-2">
+                  <p className="font-semibold">{piece.title}</p>
+                  <p className="text-sm text-muted-foreground">{piece.composer}</p>
+                  {piece.referenceUrl ? (
+                    <span className="text-xs text-muted-foreground">
+                      Has public piece link
+                    </span>
+                  ) : null}
+                </div>
+                <TierBadge tier={piece.tier} />
+              </div>
+            </button>
+          ))}
+        </div>
+      </CardContent>
+    </Card>
+  )
+}
+
+function PlayManager({
+  pieces,
+  plays,
+  playEditId,
+  playForm,
+  parseUrl,
+  parseWarnings,
+  busy,
+  onParse,
+  onSave,
+  onReset,
+  onEdit,
+  setParseUrl,
+  setPlayForm,
+}: {
+  pieces: PieceRecord[]
+  plays: PlayRecord[]
+  playEditId: number | null
+  playForm: PlayInput
+  parseUrl: string
+  parseWarnings: string[]
+  busy: string | null
+  onParse: (event: React.FormEvent<HTMLFormElement>) => Promise<void>
+  onSave: (event: React.FormEvent<HTMLFormElement>) => Promise<void>
+  onReset: () => void
+  onEdit: (play: PlayRecord) => void
+  setParseUrl: Dispatch<SetStateAction<string>>
+  setPlayForm: Dispatch<SetStateAction<PlayInput>>
+}) {
+  return (
+    <div className="grid gap-6">
+      <Card>
+        <CardHeader>
+          <CardTitle className="text-4xl">Manage plays</CardTitle>
+          <CardDescription>
+            Paste a Bilibili URL, auto-match the existing piece, then confirm the
+            finish date and save.
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="grid gap-6">
+          <form className="flex flex-col gap-4" onSubmit={onParse}>
+            <FormField label="Bilibili URL">
+              <Input
+                value={parseUrl}
+                onChange={(event) => setParseUrl(event.target.value)}
+                onBlur={(event) =>
+                  setParseUrl(normalizeBilibiliUrl(event.target.value))
+                }
+                placeholder="https://www.bilibili.com/video/..."
+              />
+            </FormField>
+            <div>
+              <Button type="submit" disabled={busy === "parse"}>
+                {busy === "parse" ? "Parsing..." : "Parse and assign"}
+              </Button>
+            </div>
+          </form>
+
+          {parseWarnings.length > 0 ? (
+            <div className="rounded-[1.5rem] border border-border/70 bg-background/70 p-4 text-sm text-muted-foreground">
+              <p className="mb-2 font-semibold text-foreground">Parse warnings</p>
+              <ul className="grid gap-1">
+                {parseWarnings.map((warning) => (
+                  <li key={warning}>• {warning}</li>
+                ))}
+              </ul>
+            </div>
+          ) : null}
+
+          <Separator />
+
+          <form className="grid gap-4" onSubmit={onSave}>
+            <div className="grid gap-4 md:grid-cols-2">
+              <FormField label="Selected piece">
+                <NativeSelect
+                  value={playForm.pieceId}
+                  onChange={(event) =>
+                    setPlayForm((current) => ({
+                      ...current,
+                      pieceId: Number(event.target.value),
+                    }))
+                  }
+                >
+                  <option value={0}>Choose an existing piece</option>
+                  {pieces.map((piece) => (
+                    <option key={piece.id} value={piece.id}>
+                      T{piece.tier} · {piece.title}
+                    </option>
+                  ))}
+                </NativeSelect>
+              </FormField>
+
+              <FormField label="Finished at">
+                <Input
+                  type="datetime-local"
+                  value={toDatetimeLocalValue(playForm.finishedAt)}
+                  onChange={(event) =>
+                    setPlayForm((current) => ({
+                      ...current,
+                      finishedAt: fromDatetimeLocalValue(event.target.value),
+                    }))
+                  }
+                />
+              </FormField>
+            </div>
+
+            <FormField label="Video URL">
+              <Input
+                value={playForm.bilibiliUrl}
+                onChange={(event) =>
+                  setPlayForm((current) => ({
+                    ...current,
+                    bilibiliUrl: event.target.value,
+                  }))
+                }
+                onBlur={(event) =>
+                  setPlayForm((current) => ({
+                    ...current,
+                    bilibiliUrl: normalizeBilibiliUrl(event.target.value),
+                  }))
+                }
+              />
+            </FormField>
+
+            {playForm.publishedAt ? (
+              <p className="text-sm text-muted-foreground">
+                Auto-detected published date: {formatDate(playForm.publishedAt)}
+              </p>
+            ) : null}
+
+            <div className="flex flex-wrap gap-3">
+              <Button type="submit" disabled={busy === "play"}>
+                {busy === "play"
+                  ? "Saving..."
+                  : playEditId === null
+                    ? "Save play"
+                    : "Update play"}
+              </Button>
+              <Button type="button" variant="outline" onClick={onReset}>
+                Reset
+              </Button>
+            </div>
+          </form>
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader>
+          <CardTitle className="text-4xl">Saved plays</CardTitle>
+          <CardDescription>
+            Edit the selected piece, finish date, or source URL for existing
+            entries.
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="grid gap-3">
+          {plays.map((play) => (
+            <button
+              key={play.id}
+              type="button"
+              className="rounded-[1.5rem] border border-border/70 bg-background/55 p-4 text-left transition hover:bg-background/80"
+              onClick={() => onEdit(play)}
+            >
+              <div className="flex items-start justify-between gap-4">
+                <div className="flex flex-col gap-2">
+                  <p className="font-semibold">{play.pieceTitle}</p>
+                  <p className="text-sm text-muted-foreground">
+                    {formatDate(play.finishedAt)} · {play.composer}
+                  </p>
+                </div>
+                <TierBadge tier={play.tier} />
+              </div>
+            </button>
+          ))}
+        </CardContent>
+      </Card>
+    </div>
+  )
+}
+
+function AdminPage({ section }: { section: AdminSection }) {
   const [profile, setProfile] = useState<PublicProfile | null>(null)
   const [state, setState] = useState<AdminState>("loading")
   const [pieces, setPieces] = useState<PieceRecord[]>([])
@@ -485,6 +1445,28 @@ function AdminPage() {
   const [parseWarnings, setParseWarnings] = useState<string[]>([])
   const [notice, setNotice] = useState<string | null>(null)
   const [busy, setBusy] = useState<string | null>(null)
+
+  function setPieceForEdit(piece: PieceRecord) {
+    setPieceEditId(piece.id)
+    setPieceForm({
+      title: piece.title,
+      composer: piece.composer,
+      tier: piece.tier,
+      referenceUrl: piece.referenceUrl,
+      isActive: piece.isActive,
+    })
+  }
+
+  function setPlayForEdit(play: PlayRecord) {
+    setPlayEditId(play.id)
+    setParseUrl(play.bilibiliUrl)
+    setPlayForm({
+      pieceId: play.pieceId,
+      bilibiliUrl: play.bilibiliUrl,
+      publishedAt: play.publishedAt,
+      finishedAt: play.finishedAt,
+    })
+  }
 
   async function loadAdminData() {
     setState("loading")
@@ -507,6 +1489,7 @@ function AdminPage() {
         setState("signed_out")
         return
       }
+
       if (status === 403) {
         setState("forbidden")
         return
@@ -523,6 +1506,35 @@ function AdminPage() {
       .catch(() => undefined)
     void loadAdminData()
   }, [])
+
+  useEffect(() => {
+    if (state !== "ready") {
+      return
+    }
+
+    const editParam = new URLSearchParams(window.location.search).get("edit")
+    if (!editParam) {
+      return
+    }
+
+    const editId = Number(editParam)
+    if (!Number.isInteger(editId) || editId <= 0) {
+      return
+    }
+
+    if (section === "pieces") {
+      const piece = pieces.find((item) => item.id === editId)
+      if (piece) {
+        setPieceForEdit(piece)
+      }
+      return
+    }
+
+    const play = plays.find((item) => item.id === editId)
+    if (play) {
+      setPlayForEdit(play)
+    }
+  }, [pieces, plays, section, state])
 
   async function handleSavePiece(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -553,23 +1565,27 @@ function AdminPage() {
     setNotice(null)
 
     try {
+      const normalizedUrl = normalizeBilibiliUrl(parseUrl)
       const result = await apiRequest<ParsePlayResult>("/api/admin/plays/parse", {
         method: "POST",
-        body: JSON.stringify({ bilibiliUrl: parseUrl }),
+        body: JSON.stringify({ bilibiliUrl: normalizedUrl }),
       })
+
       setParseWarnings(result.warnings)
+      setParseUrl(normalizedUrl)
       setPlayForm((current) => ({
         ...current,
-        bilibiliUrl: parseUrl,
-        rawTitle: result.rawTitle,
-        parsedTier: result.parsedTier,
-        parsedPieceTitle: result.parsedPieceTitle ?? "",
-        parsedComposer: result.parsedComposer ?? "",
+        bilibiliUrl: normalizedUrl,
+        pieceId: result.matchedPieceId ?? current.pieceId,
         publishedAt: result.publishedAt,
         finishedAt: result.publishedAt ?? current.finishedAt,
-        pieceId: result.matchedPieceId ?? current.pieceId,
       }))
-      setNotice("Link parsed. Review the fields before saving.")
+
+      setNotice(
+        result.matchedPieceTitle
+          ? `Matched existing piece: ${result.matchedPieceTitle}`
+          : "Parsed the link, but no existing piece matched automatically.",
+      )
     } catch (error) {
       setNotice((error as Error).message)
       setParseWarnings([])
@@ -617,23 +1633,43 @@ function AdminPage() {
     }
   }
 
-  const adminIntro = (
-    <Card>
-      <CardHeader>
-        <CardTitle>Private repertoire desk</CardTitle>
-        <CardDescription>
-          Manage the piece catalog, parse Bilibili links, and keep the public
-          progress bars in sync with real finishes.
-        </CardDescription>
-      </CardHeader>
-    </Card>
-  )
+  function resetPieceForm() {
+    setPieceEditId(null)
+    setPieceForm(EMPTY_PIECE_FORM)
+  }
+
+  function resetPlayForm() {
+    setPlayEditId(null)
+    setPlayForm(EMPTY_PLAY_FORM)
+    setParseWarnings([])
+    setParseUrl("")
+  }
 
   return (
     <div className="page-shell">
-      <AppHeader profile={profile} adminHref="/" />
+      <AppHeader profile={profile} showAdmin={state === "ready"} />
       <main className="mx-auto flex w-full max-w-7xl flex-col gap-8 px-6 pb-16 lg:px-10">
-        {adminIntro}
+        <Card>
+          <CardHeader>
+            <CardTitle>Private repertoire desk</CardTitle>
+            <CardDescription>
+              Sign in at <a href="/admin" className="underline">/admin</a>, then use
+              separate pages to manage pieces and plays.
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="flex flex-wrap items-center justify-between gap-4">
+            <AdminNav section={section} />
+            {state === "ready" ? (
+              <Button
+                variant="outline"
+                onClick={() => void handleLogout()}
+                disabled={busy === "logout"}
+              >
+                {busy === "logout" ? "Logging out..." : "Logout"}
+              </Button>
+            ) : null}
+          </CardContent>
+        </Card>
 
         {notice ? (
           <Card className="rounded-[1.5rem] border-accent/20 bg-[rgba(179,110,47,0.08)]">
@@ -655,7 +1691,7 @@ function AdminPage() {
             <CardHeader>
               <CardTitle>Steam login required</CardTitle>
               <CardDescription>
-                The admin workspace is private. Sign in with Steam to continue.
+                The admin workspace is private. Use Steam login to continue.
               </CardDescription>
             </CardHeader>
             <CardContent>
@@ -671,8 +1707,8 @@ function AdminPage() {
             <CardHeader>
               <CardTitle>Access denied</CardTitle>
               <CardDescription>
-                You signed in successfully, but this Steam account is not on the
-                admin allowlist for this site.
+                This Steam account signed in successfully but is not the allowed
+                admin account for this site.
               </CardDescription>
             </CardHeader>
             <CardContent className="flex gap-3">
@@ -686,403 +1722,35 @@ function AdminPage() {
           </Card>
         ) : null}
 
-        {state === "ready" ? (
-          <>
-            <div className="flex justify-end">
-              <Button
-                variant="outline"
-                onClick={() => void handleLogout()}
-                disabled={busy === "logout"}
-              >
-                {busy === "logout" ? "Logging out..." : "Logout"}
-              </Button>
-            </div>
+        {state === "ready" && section === "pieces" ? (
+          <PieceManager
+            pieces={pieces}
+            pieceEditId={pieceEditId}
+            pieceForm={pieceForm}
+            busy={busy}
+            onSave={handleSavePiece}
+            onReset={resetPieceForm}
+            onEdit={setPieceForEdit}
+            setPieceForm={setPieceForm}
+          />
+        ) : null}
 
-            <div className="grid gap-6 xl:grid-cols-[minmax(0,0.92fr)_minmax(0,1.08fr)]">
-              <Card>
-                <CardHeader>
-                  <CardTitle className="text-4xl">
-                    Piece management
-                  </CardTitle>
-                  <CardDescription>
-                    Create or edit the active repertoire catalog. Pieces are the
-                    source of truth for the public tier bars.
-                  </CardDescription>
-                </CardHeader>
-                <CardContent className="grid gap-8">
-                  <form className="grid gap-4" onSubmit={handleSavePiece}>
-                    <div className="grid gap-4 md:grid-cols-2">
-                      <FormField label="Title">
-                        <Input
-                          value={pieceForm.title}
-                          onChange={(event) =>
-                            setPieceForm((current) => ({
-                              ...current,
-                              title: event.target.value,
-                            }))
-                          }
-                        />
-                      </FormField>
-                      <FormField label="Composer">
-                        <Input
-                          value={pieceForm.composer}
-                          onChange={(event) =>
-                            setPieceForm((current) => ({
-                              ...current,
-                              composer: event.target.value,
-                            }))
-                          }
-                        />
-                      </FormField>
-                    </div>
-
-                    <div className="grid gap-4 md:grid-cols-[160px_minmax(0,1fr)]">
-                      <FormField label="Tier">
-                        <NativeSelect
-                          value={pieceForm.tier}
-                          onChange={(event) =>
-                            setPieceForm((current) => ({
-                              ...current,
-                              tier: Number(event.target.value),
-                            }))
-                          }
-                        >
-                          {Array.from({ length: 8 }, (_, index) => index + 1).map(
-                            (tier) => (
-                              <option key={tier} value={tier}>
-                                T{tier}
-                              </option>
-                            ),
-                          )}
-                        </NativeSelect>
-                      </FormField>
-                      <FormField label="Notes">
-                        <Textarea
-                          value={pieceForm.notes ?? ""}
-                          onChange={(event) =>
-                            setPieceForm((current) => ({
-                              ...current,
-                              notes: event.target.value,
-                            }))
-                          }
-                        />
-                      </FormField>
-                    </div>
-
-                    <label className="flex items-center gap-3 text-sm text-muted-foreground">
-                      <input
-                        type="checkbox"
-                        checked={pieceForm.isActive}
-                        onChange={(event) =>
-                          setPieceForm((current) => ({
-                            ...current,
-                            isActive: event.target.checked,
-                          }))
-                        }
-                      />
-                      Show this piece on the public site
-                    </label>
-
-                    <div className="flex flex-wrap gap-3">
-                      <Button type="submit" disabled={busy === "piece"}>
-                        {busy === "piece"
-                          ? "Saving..."
-                          : pieceEditId === null
-                            ? "Create piece"
-                            : "Update piece"}
-                      </Button>
-                      <Button
-                        type="button"
-                        variant="outline"
-                        onClick={() => {
-                          setPieceEditId(null)
-                          setPieceForm(EMPTY_PIECE_FORM)
-                        }}
-                      >
-                        Reset
-                      </Button>
-                    </div>
-                  </form>
-
-                  <Separator />
-
-                  <div className="grid gap-3">
-                    {pieces.map((piece) => (
-                      <button
-                        key={piece.id}
-                        type="button"
-                        className="rounded-[1.5rem] border border-border/70 bg-background/55 p-4 text-left transition hover:bg-background/80"
-                        onClick={() => {
-                          setPieceEditId(piece.id)
-                          setPieceForm({
-                            title: piece.title,
-                            composer: piece.composer,
-                            tier: piece.tier,
-                            notes: piece.notes ?? "",
-                            isActive: piece.isActive,
-                          })
-                        }}
-                      >
-                        <div className="flex items-start justify-between gap-4">
-                          <div>
-                            <p className="font-semibold">{piece.title}</p>
-                            <p className="text-sm text-muted-foreground">
-                              {piece.composer}
-                            </p>
-                          </div>
-                          <Badge>{`T${piece.tier}`}</Badge>
-                        </div>
-                      </button>
-                    ))}
-                  </div>
-                </CardContent>
-              </Card>
-
-              <div className="grid gap-6">
-                <Card>
-                  <CardHeader>
-                    <CardTitle className="text-4xl">
-                      Add play from link
-                    </CardTitle>
-                    <CardDescription>
-                      Paste a Bilibili URL, parse what is available, then confirm
-                      the selected piece and finish date before saving.
-                    </CardDescription>
-                  </CardHeader>
-                  <CardContent className="grid gap-6">
-                    <form className="flex flex-col gap-4" onSubmit={handleParseLink}>
-                      <FormField label="Bilibili URL">
-                        <Input
-                          value={parseUrl}
-                          onChange={(event) => setParseUrl(event.target.value)}
-                          placeholder="https://www.bilibili.com/video/..."
-                        />
-                      </FormField>
-                      <div>
-                        <Button type="submit" disabled={busy === "parse"}>
-                          {busy === "parse" ? "Parsing..." : "Parse link"}
-                        </Button>
-                      </div>
-                    </form>
-
-                    {parseWarnings.length > 0 ? (
-                      <div className="rounded-[1.5rem] border border-border/70 bg-background/70 p-4 text-sm text-muted-foreground">
-                        <p className="mb-2 font-semibold text-foreground">Parse warnings</p>
-                        <ul className="grid gap-1">
-                          {parseWarnings.map((warning) => (
-                            <li key={warning}>• {warning}</li>
-                          ))}
-                        </ul>
-                      </div>
-                    ) : null}
-
-                    <Separator />
-
-                    <form className="grid gap-4" onSubmit={handleSavePlay}>
-                      <div className="grid gap-4 md:grid-cols-2">
-                        <FormField label="Selected piece">
-                          <NativeSelect
-                            value={playForm.pieceId}
-                            onChange={(event) =>
-                              setPlayForm((current) => ({
-                                ...current,
-                                pieceId: Number(event.target.value),
-                              }))
-                            }
-                          >
-                            <option value={0}>Choose an existing piece</option>
-                            {pieces.map((piece) => (
-                              <option key={piece.id} value={piece.id}>
-                                T{piece.tier} · {piece.title}
-                              </option>
-                            ))}
-                          </NativeSelect>
-                        </FormField>
-                        <FormField label="Finished at">
-                          <Input
-                            type="datetime-local"
-                            value={toDatetimeLocalValue(playForm.finishedAt)}
-                            onChange={(event) =>
-                              setPlayForm((current) => ({
-                                ...current,
-                                finishedAt: fromDatetimeLocalValue(event.target.value),
-                              }))
-                            }
-                          />
-                        </FormField>
-                      </div>
-
-                      <div className="grid gap-4 md:grid-cols-2">
-                        <FormField label="Raw title">
-                          <Input
-                            value={playForm.rawTitle}
-                            onChange={(event) =>
-                              setPlayForm((current) => ({
-                                ...current,
-                                rawTitle: event.target.value,
-                              }))
-                            }
-                          />
-                        </FormField>
-                        <FormField label="Video URL">
-                          <Input
-                            value={playForm.bilibiliUrl}
-                            onChange={(event) =>
-                              setPlayForm((current) => ({
-                                ...current,
-                                bilibiliUrl: event.target.value,
-                              }))
-                            }
-                          />
-                        </FormField>
-                      </div>
-
-                      <div className="grid gap-4 md:grid-cols-3">
-                        <FormField label="Parsed tier">
-                          <NativeSelect
-                            value={playForm.parsedTier ?? ""}
-                            onChange={(event) =>
-                              setPlayForm((current) => ({
-                                ...current,
-                                parsedTier: event.target.value
-                                  ? Number(event.target.value)
-                                  : null,
-                              }))
-                            }
-                          >
-                            <option value="">Unknown</option>
-                            {Array.from({ length: 8 }, (_, index) => index + 1).map(
-                              (tier) => (
-                                <option key={tier} value={tier}>
-                                  T{tier}
-                                </option>
-                              ),
-                            )}
-                          </NativeSelect>
-                        </FormField>
-                        <FormField label="Parsed piece title">
-                          <Input
-                            value={playForm.parsedPieceTitle ?? ""}
-                            onChange={(event) =>
-                              setPlayForm((current) => ({
-                                ...current,
-                                parsedPieceTitle: event.target.value,
-                              }))
-                            }
-                          />
-                        </FormField>
-                        <FormField label="Parsed composer">
-                          <Input
-                            value={playForm.parsedComposer ?? ""}
-                            onChange={(event) =>
-                              setPlayForm((current) => ({
-                                ...current,
-                                parsedComposer: event.target.value,
-                              }))
-                            }
-                          />
-                        </FormField>
-                      </div>
-
-                      <FormField label="Published at">
-                        <Input
-                          type="datetime-local"
-                          value={formatDateInputValue(playForm.publishedAt)}
-                          onChange={(event) =>
-                            setPlayForm((current) => ({
-                              ...current,
-                              publishedAt: event.target.value
-                                ? fromDatetimeLocalValue(event.target.value)
-                                : null,
-                            }))
-                          }
-                        />
-                      </FormField>
-
-                      <FormField label="Notes">
-                        <Textarea
-                          value={playForm.notes ?? ""}
-                          onChange={(event) =>
-                            setPlayForm((current) => ({
-                              ...current,
-                              notes: event.target.value,
-                            }))
-                          }
-                        />
-                      </FormField>
-
-                      <div className="flex flex-wrap gap-3">
-                        <Button type="submit" disabled={busy === "play"}>
-                          {busy === "play"
-                            ? "Saving..."
-                            : playEditId === null
-                              ? "Save play"
-                              : "Update play"}
-                        </Button>
-                        <Button
-                          type="button"
-                          variant="outline"
-                          onClick={() => {
-                            setPlayEditId(null)
-                            setPlayForm(EMPTY_PLAY_FORM)
-                            setParseWarnings([])
-                            setParseUrl("")
-                          }}
-                        >
-                          Reset
-                        </Button>
-                      </div>
-                    </form>
-                  </CardContent>
-                </Card>
-
-                <Card>
-                  <CardHeader>
-                    <CardTitle className="text-4xl">Saved plays</CardTitle>
-                    <CardDescription>
-                      Edit existing entries if a title parse was incomplete or
-                      you need to correct a finish date.
-                    </CardDescription>
-                  </CardHeader>
-                  <CardContent className="grid gap-3">
-                    {plays.map((play) => (
-                      <button
-                        key={play.id}
-                        type="button"
-                        className="rounded-[1.5rem] border border-border/70 bg-background/55 p-4 text-left transition hover:bg-background/80"
-                        onClick={() => {
-                          setPlayEditId(play.id)
-                          setParseUrl(play.bilibiliUrl)
-                          setParseWarnings([])
-                          setPlayForm({
-                            pieceId: play.pieceId,
-                            bilibiliUrl: play.bilibiliUrl,
-                            rawTitle: play.rawTitle,
-                            parsedTier: play.parsedTier,
-                            parsedPieceTitle: play.parsedPieceTitle ?? "",
-                            parsedComposer: play.parsedComposer ?? "",
-                            publishedAt: play.publishedAt,
-                            finishedAt: play.finishedAt,
-                            notes: play.notes ?? "",
-                          })
-                        }}
-                      >
-                        <div className="flex items-center justify-between gap-4">
-                          <div>
-                            <p className="font-semibold">{play.pieceTitle}</p>
-                            <p className="text-sm text-muted-foreground">
-                              {formatDate(play.finishedAt)} · {play.composer}
-                            </p>
-                          </div>
-                          <Badge>{`T${play.tier}`}</Badge>
-                        </div>
-                      </button>
-                    ))}
-                  </CardContent>
-                </Card>
-              </div>
-            </div>
-          </>
+        {state === "ready" && section === "plays" ? (
+          <PlayManager
+            pieces={pieces}
+            plays={plays}
+            playEditId={playEditId}
+            playForm={playForm}
+            parseUrl={parseUrl}
+            parseWarnings={parseWarnings}
+            busy={busy}
+            onParse={handleParseLink}
+            onSave={handleSavePlay}
+            onReset={resetPlayForm}
+            onEdit={setPlayForEdit}
+            setParseUrl={setParseUrl}
+            setPlayForm={setPlayForm}
+          />
         ) : null}
       </main>
     </div>
@@ -1091,5 +1759,13 @@ function AdminPage() {
 
 export function App() {
   const pathname = window.location.pathname
-  return pathname.startsWith("/admin") ? <AdminPage /> : <PublicHome />
+
+  if (pathname.startsWith("/admin")) {
+    const section: AdminSection = pathname.startsWith("/admin/pieces")
+      ? "pieces"
+      : "plays"
+    return <AdminPage section={section} />
+  }
+
+  return <PublicHome />
 }

@@ -40,14 +40,30 @@ export async function fetchSteamProfile(steamId: string): Promise<SteamProfile> 
   }
 }
 
-export function createSteamLoginRedirect(request: Request) {
+function getPublicOrigin(request: Request, override?: string) {
   const url = new URL(request.url)
-  const returnTo = `${url.origin}/api/auth/steam/callback`
+  if (override) {
+    return override
+  }
+
+  if (
+    (url.hostname === "127.0.0.1" || url.hostname === "localhost") &&
+    url.port === "8787"
+  ) {
+    return `${url.protocol}//${url.hostname}:5173`
+  }
+
+  return url.origin
+}
+
+export function createSteamLoginRedirect(request: Request, publicOrigin?: string) {
+  const origin = getPublicOrigin(request, publicOrigin)
+  const returnTo = `${origin}/api/auth/steam/callback`
   const params = new URLSearchParams({
     "openid.ns": "http://specs.openid.net/auth/2.0",
     "openid.mode": "checkid_setup",
     "openid.return_to": returnTo,
-    "openid.realm": url.origin,
+    "openid.realm": origin,
     "openid.identity": "http://specs.openid.net/auth/2.0/identifier_select",
     "openid.claimed_id": "http://specs.openid.net/auth/2.0/identifier_select",
   })

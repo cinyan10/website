@@ -11,6 +11,36 @@ export function slugify(input: string) {
     .replace(/^-+|-+$/g, "")
 }
 
+export function normalizeBilibiliUrl(input: string | null | undefined) {
+  if (!input) {
+    return ""
+  }
+
+  const trimmed = input.trim()
+  if (!trimmed) {
+    return ""
+  }
+
+  try {
+    const url = new URL(trimmed)
+    const isBilibili =
+      url.hostname === "www.bilibili.com" || url.hostname === "bilibili.com"
+
+    if (!isBilibili) {
+      return trimmed
+    }
+
+    const match = url.pathname.match(/^\/video\/(BV[0-9A-Za-z]+)\/?/u)
+    if (!match) {
+      return `${url.origin}${url.pathname}`
+    }
+
+    return `${url.origin}/video/${match[1]}/`
+  } catch {
+    return trimmed
+  }
+}
+
 export function normalizePieceText(input: string | null | undefined) {
   if (!input) {
     return ""

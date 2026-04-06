@@ -25,14 +25,22 @@ export PATH=/usr/local/bin:$PATH
 npm run dev
 ```
 
+`npm run dev` applies local D1 migrations first, then starts both the frontend dev server and Wrangler.
+
 That runs:
 
-- `npm run dev:client`: Vite build in watch mode, writing assets into `dist/`
-- `npm run dev:worker`: Wrangler local dev server, serving the Worker plus `dist/`
+- `npm run dev:client`: Vite dev server with hot reload
+- `npm run dev:worker`: Wrangler local dev server for the Worker API
 
 Open:
 
-- `http://127.0.0.1:8787`
+- `http://127.0.0.1:5173`
+
+Notes:
+
+- `http://127.0.0.1:5173` is the app you should open in the browser during development.
+- `http://127.0.0.1:8787` is the local Worker/API target used behind the scenes.
+- Local Steam login also returns to `127.0.0.1:5173`.
 
 Individual commands:
 
