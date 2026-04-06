@@ -1,0 +1,23 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "cinyan10-piano-website",
+  "main": "src/worker/index.ts",
+  "compatibility_date": "2026-04-06",
+  "assets": {
+    "directory": "./dist",
+    "binding": "ASSETS",
+    "not_found_handling": "single-page-application",
+    "run_worker_first": ["/api/*", "/auth/*"]
+  },
+  "vars": {
+    "ADMIN_STEAM_ID": "76561199022242128"
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "cinyan10-piano-website",
+      "database_id": "7ad0b383-3225-441c-871c-baabc2d28a7c",
+      "preview_database_id": "f881aee4-3ecc-4570-8583-7fa4d770c3ce"
+    }
+  ]
+}

@@ -1,0 +1,152 @@
+@import url("https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@500;600;700&family=Manrope:wght@400;500;600;700;800&display=swap");
+@import "tailwindcss";
+
+@theme {
+  --font-display: "Cormorant Garamond", serif;
+  --font-sans: "Manrope", sans-serif;
+
+  --color-background: #f6efe6;
+  --color-foreground: #211910;
+  --color-card: #fbf7f1;
+  --color-muted: #ede4d7;
+  --color-muted-foreground: #705d4b;
+  --color-border: #d8c9b7;
+  --color-ring: #c6a27a;
+  --color-accent: #b36e2f;
+  --color-accent-strong: #7a4115;
+}
+
+:root {
+  color: var(--color-foreground);
+  background:
+    radial-gradient(circle at top left, rgba(183, 110, 47, 0.16), transparent 30%),
+    radial-gradient(circle at top right, rgba(115, 83, 50, 0.12), transparent 28%),
+    linear-gradient(180deg, #fbf5ee 0%, #f6efe6 46%, #f1e7db 100%);
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html {
+  scroll-behavior: smooth;
+}
+
+body {
+  margin: 0;
+  min-height: 100vh;
+  font-family: var(--font-sans);
+  color: var(--color-foreground);
+  background:
+    radial-gradient(circle at top left, rgba(183, 110, 47, 0.16), transparent 30%),
+    radial-gradient(circle at top right, rgba(115, 83, 50, 0.12), transparent 28%),
+    linear-gradient(180deg, #fbf5ee 0%, #f6efe6 46%, #f1e7db 100%);
+}
+
+a {
+  color: inherit;
+  text-decoration: none;
+}
+
+button,
+input,
+select,
+textarea {
+  font: inherit;
+}
+
+::selection {
+  background: rgba(179, 110, 47, 0.22);
+}
+
+#root {
+  min-height: 100vh;
+}
+
+.page-shell {
+  position: relative;
+  overflow: hidden;
+}
+
+.poster-grid {
+  background-image:
+    linear-gradient(rgba(76, 56, 34, 0.04) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(76, 56, 34, 0.04) 1px, transparent 1px);
+  background-size: 32px 32px;
+}
+
+.hero-veil::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background:
+    linear-gradient(135deg, rgba(255, 250, 244, 0.7), transparent 55%),
+    radial-gradient(circle at 80% 20%, rgba(179, 110, 47, 0.16), transparent 35%),
+    linear-gradient(180deg, rgba(250, 246, 238, 0.1), rgba(244, 235, 224, 0.55));
+  pointer-events: none;
+}
+
+.hero-keyboard {
+  background:
+    linear-gradient(
+      90deg,
+      rgba(252, 250, 246, 0.94) 0 6.5%,
+      rgba(43, 32, 20, 0.94) 6.5% 8.2%,
+      rgba(252, 250, 246, 0.94) 8.2% 16%,
+      rgba(43, 32, 20, 0.94) 16% 17.8%,
+      rgba(252, 250, 246, 0.94) 17.8% 28%,
+      rgba(252, 250, 246, 0.94) 28% 36.5%,
+      rgba(43, 32, 20, 0.94) 36.5% 38.2%,
+      rgba(252, 250, 246, 0.94) 38.2% 46%,
+      rgba(43, 32, 20, 0.94) 46% 47.8%,
+      rgba(252, 250, 246, 0.94) 47.8% 55.5%,
+      rgba(43, 32, 20, 0.94) 55.5% 57.2%,
+      rgba(252, 250, 246, 0.94) 57.2% 68%,
+      rgba(252, 250, 246, 0.94) 68% 76.5%,
+      rgba(43, 32, 20, 0.94) 76.5% 78.2%,
+      rgba(252, 250, 246, 0.94) 78.2% 86%,
+      rgba(43, 32, 20, 0.94) 86% 87.8%,
+      rgba(252, 250, 246, 0.94) 87.8% 95.5%,
+      rgba(43, 32, 20, 0.94) 95.5% 97.2%,
+      rgba(252, 250, 246, 0.94) 97.2% 100%
+    );
+  box-shadow:
+    inset 0 0 0 1px rgba(62, 43, 25, 0.08),
+    0 30px 60px rgba(52, 34, 15, 0.16);
+}
+
+.section-reveal {
+  animation: section-fade 700ms ease both;
+}
+
+.float-slow {
+  animation: float-slow 7s ease-in-out infinite;
+}
+
+.float-delayed {
+  animation: float-slow 8s ease-in-out 800ms infinite;
+}
+
+@keyframes section-fade {
+  from {
+    opacity: 0;
+    transform: translateY(26px);
+  }
+
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes float-slow {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+
+  50% {
+    transform: translateY(-12px);
+  }
+}
+
