@@ -9,6 +9,7 @@ Prerequisites:
 - Node available on PATH
 - Wrangler authenticated if you want remote Cloudflare operations
 - `.dev.vars` present with `SESSION_SECRET`
+- `wrangler.jsonc` present; start by copying `wrangler.jsonc.example` and filling in your local D1 IDs
 
 Initial local database setup:
 

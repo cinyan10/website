@@ -15,9 +15,9 @@
   "d1_databases": [
     {
       "binding": "DB",
-      "database_name": "cinyan10-piano-website",
-      "database_id": "7ad0b383-3225-441c-871c-baabc2d28a7c",
-      "preview_database_id": "f881aee4-3ecc-4570-8583-7fa4d770c3ce"
+      "database_name": "replace-with-your-d1-database-name",
+      "database_id": "replace-with-your-d1-database-id",
+      "preview_database_id": "replace-with-your-preview-d1-database-id"
     }
   ]
 }
